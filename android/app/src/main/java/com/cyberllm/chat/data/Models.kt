@@ -70,9 +70,11 @@ data class RepoSettings(
     val defaultMode: String = "deep",
     val modelLabel: String = "foundation-sec-8b-reasoning",
     val temperature: Float = 0.2f,
+    val repeatPenalty: Float = 1.15f,
+    val numPredict: Int = 1800,
     val numCtx: Int = 4096,
     val pollIntervalSeconds: Int = 10,
-    val waitTimeoutSeconds: Int = 480,
+    val waitTimeoutSeconds: Int = 720,
     // Display & Appearance
     val themeId: String = "obsidian",
     val darkModeOption: String = "system",
@@ -100,9 +102,10 @@ data class RepoSettings(
 
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are cyber-llm, a cybersecurity assistant.\n\n" +
+            "You are cyber-llm, a cybersecurity assistant focused strictly on defensive security, auditing, incident response, and secure engineering.\n\n" +
                 "Guidelines:\n" +
-                "- Edit this prompt to customize role, tone, and response format.\n" +
+                "- Give one clear, structured, actionable response. Do not repeat, rewrite, or restate sections.\n" +
+                "- Be concise and direct; lead with concrete commands, checks, or fixes.\n" +
                 "- When reference context (RAG) is provided, cite source filenames and section headings."
 
         val DEFAULT_QUICK_PROMPTS = listOf(
@@ -372,12 +375,15 @@ object ReplyParser {
         val customSys = settings.systemPrompt.trim()
         val sendCustomSys = customSys.isNotEmpty() && customSys != RepoSettings.DEFAULT_SYSTEM_PROMPT.trim()
         val roundedTemp = "%.2f".format(Locale.US, settings.temperature).toDouble()
+        val roundedPenalty = "%.2f".format(Locale.US, settings.repeatPenalty.coerceIn(1.0f, 1.5f)).toDouble()
         val optsObj = buildJsonObject {
             put("mode", mode.id)
             put("use_rag", settings.useRag)
             put("top_k", settings.ragTopK.coerceIn(1, 10))
             put("history_turns", if (settings.useHistory) settings.maxHistoryTurns.coerceIn(0, 12) else 0)
             put("temperature", roundedTemp)
+            put("repeat_penalty", roundedPenalty)
+            put("num_predict", settings.numPredict.coerceIn(256, 4096))
             put("num_ctx", settings.numCtx)
             if (sendCustomSys && customSys.length <= 1500) {
                 put("system_prompt", customSys)

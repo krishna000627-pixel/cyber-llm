@@ -1,6 +1,7 @@
 FROM {{BASE_MODEL}}
 
 PARAMETER temperature {{TEMPERATURE}}
+PARAMETER repeat_penalty 1.15
 PARAMETER num_ctx {{NUM_CTX}}
 
 SYSTEM """

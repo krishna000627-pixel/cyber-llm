@@ -15,6 +15,7 @@ import com.cyberllm.chat.data.ReplyParser
 import com.cyberllm.chat.data.RepoInfo
 import com.cyberllm.chat.data.RepoSettings
 import com.cyberllm.chat.data.WorkflowStatus
+import com.cyberllm.chat.util.NotificationHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -558,6 +559,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun sendDeepenFollowUp() {
+        sendPrompt(
+            "Deepen the previous answer with concrete commands, verification checks, and edge cases. Do not repeat sections you already covered."
+        )
+    }
+
     fun sendPrompt(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
@@ -700,7 +707,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         pollJob = viewModelScope.launch {
             val settings = _uiState.value.settings
-            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 900) * 1000L
+            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 1200) * 1000L
             val pollDelayMs = settings.pollIntervalSeconds.coerceIn(6, 30) * 1000L
 
             while (System.currentTimeMillis() - waitState.startedAtMs < maxWaitMs) {
@@ -720,6 +727,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     val replyCount = msgs.count { it.role == MessageRole.ASSISTANT }
                     if (replyCount > waitState.expectedReplies) {
+                        val lastEnc = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.isEncrypted ?: settings.encryptGitHubChats
+                        NotificationHelper.notifyReplyReady(
+                            getApplication(),
+                            waitState.issueNumber,
+                            lastEnc
+                        )
                         stopPolling()
                         return@launch
                     }

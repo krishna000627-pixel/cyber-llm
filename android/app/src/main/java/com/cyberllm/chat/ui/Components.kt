@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
@@ -189,7 +190,8 @@ fun StatusPill(
 @Composable
 fun MessageBubble(
     message: ChatMessage,
-    settings: RepoSettings
+    settings: RepoSettings,
+    onDeepen: (() -> Unit)? = null
 ) {
     val p = CyberTheme.palette
     val isUser = message.role == MessageRole.USER
@@ -610,6 +612,30 @@ fun MessageBubble(
                     fontSize = 11.5.sp,
                     color = copyTint
                 )
+            }
+            if (onDeepen != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDeepen)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Deepen answer",
+                        tint = p.accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Deepen",
+                        fontFamily = OutfitFont,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = p.accent
+                    )
+                }
             }
             if (!message.isEncrypted && settings.encryptGitHubChats) {
                 Text(

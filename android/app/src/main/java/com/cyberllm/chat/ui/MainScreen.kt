@@ -1,11 +1,15 @@
 package com.cyberllm.chat.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -124,6 +128,10 @@ fun MainScreen(viewModel: ChatViewModel) {
     var draft by rememberSaveable { mutableStateOf("") }
     var attachedName by rememberSaveable { mutableStateOf<String?>(null) }
     var attachedContent by remember { mutableStateOf<String?>(null) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -280,6 +288,11 @@ fun MainScreen(viewModel: ChatViewModel) {
                             base
                         }
                         if (fullPrompt.isNotBlank()) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                             draft = ""
                             attachedName = null
                             attachedContent = null
@@ -393,7 +406,13 @@ fun MainScreen(viewModel: ChatViewModel) {
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 items(state.messages, key = { it.id }) { msg ->
-                                    MessageBubble(message = msg, settings = state.settings)
+                                    val isLatestAssistant = !state.isAwaitingReply &&
+                                        msg.id == state.messages.lastOrNull { it.role == com.cyberllm.chat.data.MessageRole.ASSISTANT }?.id
+                                    MessageBubble(
+                                        message = msg,
+                                        settings = state.settings,
+                                        onDeepen = if (isLatestAssistant) { { viewModel.sendDeepenFollowUp() } } else null
+                                    )
                                 }
                                 if (state.isAwaitingReply) {
                                     item(key = "waiting-indicator") {
@@ -1212,27 +1231,35 @@ private fun ComposerBar(
                             }
                         }
 
-                        // Segmented Fast / Deep pill
+                        // Focused cached model badge (Fast/Deep switcher remains in Model & Timer)
                         Surface(
                             shape = CircleShape,
-                            color = p.surfaceElevated,
-                            border = BorderStroke(1.dp, p.borderSubtle)
+                            color = p.accentSoft,
+                            border = BorderStroke(1.dp, p.accent.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    val next = if (activeMode == ModelMode.DEEP) ModelMode.FAST else ModelMode.DEEP
+                                    onSelectMode(next)
+                                }
                         ) {
                             Row(
-                                modifier = Modifier.padding(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                ModePillSegment(
-                                    label = "3B Fast",
-                                    selected = activeMode == ModelMode.FAST,
-                                    accent = p.accentSecondary,
-                                    onClick = { onSelectMode(ModelMode.FAST) }
+                                Icon(
+                                    imageVector = if (activeMode == ModelMode.DEEP) Icons.Rounded.Shield else Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary,
+                                    modifier = Modifier.size(12.dp)
                                 )
-                                ModePillSegment(
-                                    label = "8B Deep",
-                                    selected = activeMode == ModelMode.DEEP,
-                                    accent = p.accent,
-                                    onClick = { onSelectMode(ModelMode.DEEP) }
+                                Text(
+                                    text = if (activeMode == ModelMode.DEEP) "Foundation-Sec 8B" else "Qwen 3B (uncached)",
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary
                                 )
                             }
                         }

@@ -119,8 +119,10 @@ def call_ollama_chat(
     user_prompt: str,
     history: list[dict[str, str]] | None = None,
     temperature: float = 0.2,
+    repeat_penalty: float = 1.15,
+    num_predict: int = 1800,
     num_ctx: int = 4096,
-    timeout: int = 480,
+    timeout: int = 720,
 ) -> str:
     url = f"{host.rstrip('/')}/api/chat"
     messages: list[dict[str, str]] = []
@@ -135,6 +137,8 @@ def call_ollama_chat(
         "stream": False,
         "options": {
             "temperature": temperature,
+            "repeat_penalty": repeat_penalty,
+            "num_predict": num_predict,
             "num_ctx": num_ctx,
         },
         "messages": messages,
@@ -287,6 +291,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     temperature = max(0.0, min(1.5, temperature))
 
+    repeat_penalty = float(opts.get("repeat_penalty", ollama_cfg.get("repeat_penalty", 1.15)))
+    repeat_penalty = max(1.0, min(1.5, repeat_penalty))
+
+    num_predict = int(opts.get("num_predict", ollama_cfg.get("num_predict", 1800)))
+    num_predict = max(256, min(4096, num_predict))
+
     num_ctx = int(
         args.num_ctx
         if args.num_ctx is not None
@@ -348,8 +358,10 @@ def main(argv: list[str] | None = None) -> int:
         user_prompt=build_user_prompt(question, context),
         history=history,
         temperature=temperature,
+        repeat_penalty=repeat_penalty,
+        num_predict=num_predict,
         num_ctx=num_ctx,
-        timeout=int(ollama_cfg.get("timeout_seconds", 480)),
+        timeout=int(ollama_cfg.get("timeout_seconds", 720)),
     )
     duration_s = int(round(time.monotonic() - start))
 

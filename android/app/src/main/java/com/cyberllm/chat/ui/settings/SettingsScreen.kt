@@ -271,7 +271,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.5.2 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.6.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -906,6 +906,8 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
     val s = state.settings
     var modeId by remember(s.defaultMode) { mutableStateOf(s.defaultMode) }
     var temp by remember(s.temperature) { mutableFloatStateOf(s.temperature) }
+    var repeatPenalty by remember(s.repeatPenalty) { mutableFloatStateOf(s.repeatPenalty) }
+    var numPredict by remember(s.numPredict) { mutableFloatStateOf(s.numPredict.toFloat()) }
     var numCtx by remember(s.numCtx) { mutableFloatStateOf(s.numCtx.toFloat()) }
     var pollSec by remember(s.pollIntervalSeconds) { mutableFloatStateOf(s.pollIntervalSeconds.toFloat()) }
     var timeoutMin by remember(s.waitTimeoutSeconds) { mutableFloatStateOf((s.waitTimeoutSeconds / 60f)) }
@@ -939,7 +941,7 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
         }
     }
     Text(
-        text = "Deep = Foundation-Sec-8B-Reasoning (~2–5m)\nFast = qwen2.5:3b (lighter, quicker replies)",
+        text = "Deep = Foundation-Sec-8B-Reasoning (cached ~4.5 GB, best for cyber work)\nFast = qwen2.5:3b (optional uncached fallback)",
         style = MaterialTheme.typography.bodySmall,
         color = p.textSecondary
     )
@@ -948,6 +950,12 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SliderLabel("Temperature", "%.2f".format(temp))
             SleekSlider(value = temp, onValueChange = { temp = it }, valueRange = 0f..1f)
+
+            SliderLabel("Repeat penalty", "%.2f".format(repeatPenalty))
+            SleekSlider(value = repeatPenalty, onValueChange = { repeatPenalty = it }, valueRange = 1.0f..1.4f)
+
+            SliderLabel("Max output tokens", "${(numPredict.roundToInt() / 128) * 128}")
+            SleekSlider(value = numPredict, onValueChange = { numPredict = it }, valueRange = 512f..3072f)
 
             SliderLabel("Context window (num_ctx)", "${(numCtx.roundToInt() / 512) * 512}")
             SleekSlider(value = numCtx, onValueChange = { numCtx = it }, valueRange = 1024f..8192f)
@@ -958,7 +966,7 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
             SleekSlider(value = pollSec, onValueChange = { pollSec = it }, valueRange = 6f..20f)
 
             SliderLabel("Max wait timeout", "${timeoutMin.roundToInt()} min")
-            SleekSlider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 2f..12f)
+            SleekSlider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 4f..20f)
         }
     }
 
@@ -970,6 +978,8 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
                     defaultMode = mode.id,
                     modelLabel = mode.displayName,
                     temperature = temp,
+                    repeatPenalty = repeatPenalty,
+                    numPredict = ((numPredict.roundToInt() / 128) * 128).coerceIn(512, 3072),
                     numCtx = (numCtx.roundToInt() / 512) * 512,
                     pollIntervalSeconds = pollSec.roundToInt(),
                     waitTimeoutSeconds = timeoutMin.roundToInt() * 60
@@ -986,12 +996,16 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = {
-                viewModel.triggerWorkflow("cache-model.yml", "Cache qwen2.5:3b", mapOf("model" to "qwen2.5:3b"))
+                viewModel.triggerWorkflow(
+                    "cache-model.yml",
+                    "Cache Foundation-Sec-8B",
+                    mapOf("model" to "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M")
+                )
             },
             enabled = !state.isDispatchingWorkflow && s.isConfigured,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
-        ) { Text("Cache 3B") }
+        ) { Text("Cache 8B Deep") }
         OutlinedButton(
             onClick = {
                 viewModel.triggerWorkflow("rag-index.yml", "RAG Index", mapOf("backend" to "tfidf"))
@@ -1069,7 +1083,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.5.2 • build 7",
+                    "v0.6.0 • build 8",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
