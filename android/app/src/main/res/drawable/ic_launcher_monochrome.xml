@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer geometric shield -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,23L77,31.5V51.5C77,67.5 66.5,79.5 54,85C41.5,79.5 31,67.5 31,51.5V31.5L54,23Z"
+        android:strokeWidth="3.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineJoin="round" />
+    <!-- Faceted diamond core -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,39L64.5,53L54,67L43.5,53Z" />
+</vector>

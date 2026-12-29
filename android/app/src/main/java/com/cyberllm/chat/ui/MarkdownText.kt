@@ -4,14 +4,18 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,11 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,24 +38,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.cyberllm.chat.ui.theme.AccentCyan
-import com.cyberllm.chat.ui.theme.AccentEmerald
-import com.cyberllm.chat.ui.theme.BgObsidian
-import com.cyberllm.chat.ui.theme.BorderSubtle
-import com.cyberllm.chat.ui.theme.SurfaceSlate
-import com.cyberllm.chat.ui.theme.TextPrimary
-import com.cyberllm.chat.ui.theme.TextSecondary
+import com.cyberllm.chat.ui.theme.CyberPalette
+import com.cyberllm.chat.ui.theme.CyberTheme
+import com.cyberllm.chat.ui.theme.JetBrainsMono
+import com.cyberllm.chat.ui.theme.OutfitFont
 import kotlinx.coroutines.delay
 
 private sealed class MdBlock {
@@ -152,7 +153,7 @@ private val inlineTokenRegex = Regex(
     "(`[^`]+`|\\*\\*[^*]+\\*\\*|__[^_]+__|~~[^~]+~~|\\*[^*\\n]+\\*)"
 )
 
-private fun parseInlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+private fun parseInlineMarkdown(text: String, p: CyberPalette): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     for (match in inlineTokenRegex.findAll(text)) {
         if (match.range.first > cursor) {
@@ -163,10 +164,10 @@ private fun parseInlineMarkdown(text: String): AnnotatedString = buildAnnotatedS
             token.startsWith("`") && token.endsWith("`") -> {
                 withStyle(
                     SpanStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 13.sp,
-                        color = AccentCyan,
-                        background = BgObsidian
+                        fontFamily = JetBrainsMono,
+                        fontSize = 12.5.sp,
+                        color = p.accentSecondary,
+                        background = p.accentSecondarySoft.copy(alpha = if (p.isDark) 0.75f else 0.9f)
                     )
                 ) {
                     append(" ${token.substring(1, token.length - 1)} ")
@@ -174,12 +175,12 @@ private fun parseInlineMarkdown(text: String): AnnotatedString = buildAnnotatedS
             }
             (token.startsWith("**") && token.endsWith("**")) ||
                 (token.startsWith("__") && token.endsWith("__")) -> {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = TextPrimary)) {
+                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = p.textPrimary)) {
                     append(token.substring(2, token.length - 2))
                 }
             }
             token.startsWith("~~") && token.endsWith("~~") -> {
-                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = TextSecondary)) {
+                withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough, color = p.textMuted)) {
                     append(token.substring(2, token.length - 2))
                 }
             }
@@ -202,34 +203,39 @@ fun MarkdownText(
     markdown: String,
     compact: Boolean = false
 ) {
+    val p = CyberTheme.palette
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
-    val bodySize = if (compact) 13.sp else 14.5.sp
-    val bodyLineHeight = if (compact) 19.sp else 21.sp
+    val bodySize = if (compact) 13.5.sp else 15.sp
+    val bodyLineHeight = if (compact) 20.sp else 23.sp
 
-    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp)) {
         blocks.forEach { block ->
             when (block) {
                 is MdBlock.Heading -> {
                     val size = when (block.level) {
-                        1 -> if (compact) 16.sp else 18.sp
-                        2 -> if (compact) 15.sp else 16.5.sp
-                        else -> if (compact) 14.sp else 15.sp
+                        1 -> if (compact) 17.sp else 19.sp
+                        2 -> if (compact) 15.5.sp else 17.sp
+                        else -> if (compact) 14.5.sp else 15.5.sp
                     }
                     Text(
-                        text = parseInlineMarkdown(block.text),
+                        text = parseInlineMarkdown(block.text, p),
+                        fontFamily = OutfitFont,
                         fontSize = size,
-                        fontWeight = FontWeight.Bold,
-                        color = AccentEmerald,
-                        modifier = Modifier.padding(top = 3.dp)
+                        lineHeight = size * 1.32f,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        color = p.textPrimary,
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
 
                 is MdBlock.Paragraph -> {
                     Text(
-                        text = parseInlineMarkdown(block.text),
+                        text = parseInlineMarkdown(block.text, p),
+                        fontFamily = OutfitFont,
                         fontSize = bodySize,
                         lineHeight = bodyLineHeight,
-                        color = TextPrimary
+                        color = p.textPrimary
                     )
                 }
 
@@ -240,17 +246,19 @@ fun MarkdownText(
                     ) {
                         Text(
                             text = block.marker,
-                            fontSize = bodySize,
+                            fontFamily = if (block.marker == "•") OutfitFont else JetBrainsMono,
+                            fontSize = if (block.marker == "•") bodySize else 12.5.sp,
                             lineHeight = bodyLineHeight,
-                            color = AccentCyan,
+                            color = p.accent,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(if (block.marker == "•") 14.dp else 22.dp)
+                            modifier = Modifier.width(if (block.marker == "•") 15.dp else 24.dp)
                         )
                         Text(
-                            text = parseInlineMarkdown(block.text),
+                            text = parseInlineMarkdown(block.text, p),
+                            fontFamily = OutfitFont,
                             fontSize = bodySize,
                             lineHeight = bodyLineHeight,
-                            color = TextPrimary,
+                            color = p.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -260,23 +268,32 @@ fun MarkdownText(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(BgObsidian.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .height(IntrinsicSize.Min)
+                            .clip(RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp))
+                            .background(p.surfaceElevated.copy(alpha = if (p.isDark) 0.7f else 0.9f))
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .fillMaxHeight()
+                                .background(p.accent.copy(alpha = 0.75f))
+                        )
                         Text(
-                            text = parseInlineMarkdown(block.text),
+                            text = parseInlineMarkdown(block.text, p),
+                            fontFamily = OutfitFont,
                             fontSize = bodySize,
                             lineHeight = bodyLineHeight,
                             fontStyle = FontStyle.Italic,
-                            color = TextSecondary
+                            color = p.textSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
 
                 is MdBlock.Divider -> {
                     HorizontalDivider(
-                        color = BorderSubtle,
-                        modifier = Modifier.padding(vertical = 2.dp)
+                        color = p.borderSubtle,
+                        modifier = Modifier.padding(vertical = 4.dp)
                     )
                 }
 
@@ -290,6 +307,7 @@ fun MarkdownText(
 
 @Composable
 fun CopyableCodeCard(lang: String, code: String) {
+    val p = CyberTheme.palette
     val context = LocalContext.current
     var copied by remember { mutableStateOf(false) }
 
@@ -300,60 +318,84 @@ fun CopyableCodeCard(lang: String, code: String) {
         }
     }
 
+    val copyColor by animateColorAsState(
+        targetValue = if (copied) Color(0xFF34D399) else Color(0xFF9EB0C2),
+        label = "copyColor"
+    )
+
+    // Always render code blocks in a crisp, high-contrast dark terminal surface
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = BgObsidian,
-        border = BorderStroke(1.dp, BorderSubtle),
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(12.dp),
+        color = p.codeBg,
+        border = BorderStroke(1.dp, if (p.isDark) p.border else Color(0xFF23303E)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
     ) {
         Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(SurfaceSlate)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .background(p.codeHeader)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = lang.ifBlank { "command" },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AccentCyan
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF10E5A3).copy(alpha = 0.75f))
+                    )
+                    Text(
+                        text = lang.ifBlank { "shell" }.lowercase(),
+                        fontFamily = JetBrainsMono,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF9EC5FE)
+                    )
+                }
                 Row(
                     modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
                         .clickable {
                             copyPlainText(context, code, "Command copied")
                             copied = true
                         }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = "Copy command",
-                        tint = if (copied) AccentEmerald else TextSecondary,
+                        tint = copyColor,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = if (copied) "Copied" else "Copy",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (copied) AccentEmerald else TextSecondary
+                        fontFamily = OutfitFont,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = copyColor
                     )
                 }
             }
-            HorizontalDivider(color = BorderSubtle)
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
             Text(
                 text = code.trimEnd(),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                color = TextPrimary,
+                fontFamily = JetBrainsMono,
+                fontSize = 12.5.sp,
+                lineHeight = 19.sp,
+                color = Color(0xFFE6EDF3),
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(10.dp)
+                    .padding(horizontal = 13.dp, vertical = 11.dp)
             )
         }
     }

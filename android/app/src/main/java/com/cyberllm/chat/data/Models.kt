@@ -27,6 +27,30 @@ enum class ModelMode(val id: String, val shortLabel: String, val displayName: St
     }
 }
 
+enum class AppThemeId(val id: String, val label: String, val tagline: String) {
+    OBSIDIAN("obsidian", "Obsidian Signal", "Graphite & mint"),
+    MIDNIGHT_INK("midnight_ink", "Midnight Ink", "Indigo & warm gold"),
+    GRAPHITE("graphite", "Graphite Slate", "Monochrome studio"),
+    WARM_VELLUM("warm_vellum", "Warm Vellum", "Editorial espresso"),
+    NORDIC_TEAL("nordic_teal", "Nordic Teal", "Fjord & seafoam");
+
+    companion object {
+        fun fromId(id: String?): AppThemeId =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: OBSIDIAN
+    }
+}
+
+enum class DarkModeOption(val id: String, val label: String) {
+    SYSTEM("system", "System"),
+    DARK("dark", "Dark"),
+    LIGHT("light", "Light");
+
+    companion object {
+        fun fromId(id: String?): DarkModeOption =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 @Serializable
 data class RepoSettings(
     // GitHub Bridge
@@ -49,7 +73,9 @@ data class RepoSettings(
     val numCtx: Int = 4096,
     val pollIntervalSeconds: Int = 10,
     val waitTimeoutSeconds: Int = 480,
-    // Display
+    // Display & Appearance
+    val themeId: String = "obsidian",
+    val darkModeOption: String = "system",
     val renderMarkdown: Boolean = true,
     val autoExpandReasoning: Boolean = false,
     val autoExpandSources: Boolean = false,
@@ -65,6 +91,12 @@ data class RepoSettings(
 
     val modeEnum: ModelMode
         get() = ModelMode.fromId(defaultMode)
+
+    val themeEnum: AppThemeId
+        get() = AppThemeId.fromId(themeId)
+
+    val darkModeEnum: DarkModeOption
+        get() = DarkModeOption.fromId(darkModeOption)
 
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =

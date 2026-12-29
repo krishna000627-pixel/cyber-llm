@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 
 enum class SettingsPage {
     HOME,
+    APPEARANCE,
     GITHUB,
     SECURITY,
     PROMPTS,
@@ -153,6 +154,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setActiveMode(mode: ModelMode) {
         _uiState.update { it.copy(activeMode = mode) }
+    }
+
+    fun setTheme(themeId: com.cyberllm.chat.data.AppThemeId) {
+        val current = _uiState.value.settings
+        updateSettings(current.copy(themeId = themeId.id))
+    }
+
+    fun setDarkMode(option: com.cyberllm.chat.data.DarkModeOption) {
+        val current = _uiState.value.settings
+        updateSettings(current.copy(darkModeOption = option.id))
+    }
+
+    fun toggleQuickDarkLight(currentlyDark: Boolean) {
+        val next = if (currentlyDark) com.cyberllm.chat.data.DarkModeOption.LIGHT
+        else com.cyberllm.chat.data.DarkModeOption.DARK
+        setDarkMode(next)
     }
 
     fun updateSettings(newSettings: RepoSettings, notice: String? = null) {

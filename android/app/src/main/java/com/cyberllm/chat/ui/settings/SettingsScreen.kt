@@ -8,9 +8,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,43 +23,51 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -65,69 +76,86 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cyberllm.chat.data.AppThemeId
 import com.cyberllm.chat.data.ChatCrypto
+import com.cyberllm.chat.data.DarkModeOption
 import com.cyberllm.chat.data.ModelMode
 import com.cyberllm.chat.data.RepoSettings
+import com.cyberllm.chat.ui.BrandEmblem
 import com.cyberllm.chat.ui.ChatUiState
 import com.cyberllm.chat.ui.ChatViewModel
 import com.cyberllm.chat.ui.SettingsPage
-import com.cyberllm.chat.ui.theme.AccentAmber
-import com.cyberllm.chat.ui.theme.AccentCyan
-import com.cyberllm.chat.ui.theme.AccentEmerald
-import com.cyberllm.chat.ui.theme.BgObsidian
-import com.cyberllm.chat.ui.theme.BorderSubtle
-import com.cyberllm.chat.ui.theme.DangerRed
-import com.cyberllm.chat.ui.theme.SurfaceElevated
-import com.cyberllm.chat.ui.theme.SurfaceSlate
-import com.cyberllm.chat.ui.theme.TextPrimary
-import com.cyberllm.chat.ui.theme.TextSecondary
+import com.cyberllm.chat.ui.theme.CyberTheme
+import com.cyberllm.chat.ui.theme.JetBrainsMono
+import com.cyberllm.chat.ui.theme.OutfitFont
+import com.cyberllm.chat.ui.theme.resolvePalette
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     state: ChatUiState,
     viewModel: ChatViewModel
 ) {
+    val p = CyberTheme.palette
     val page = state.settingsPage
+    val goBack: () -> Unit = {
+        if (page == SettingsPage.HOME) viewModel.closeSettings()
+        else viewModel.navigateSettings(SettingsPage.HOME)
+    }
+
+    BackHandler(onBack = goBack)
+
     val title = when (page) {
         SettingsPage.HOME -> "Settings"
+        SettingsPage.APPEARANCE -> "Theme Studio"
         SettingsPage.GITHUB -> "GitHub Bridge"
         SettingsPage.SECURITY -> "Security & Encryption"
-        SettingsPage.PROMPTS -> "System Prompt & Context"
+        SettingsPage.PROMPTS -> "Prompt & Context"
         SettingsPage.MODEL -> "Model & Timer"
         SettingsPage.DISPLAY -> "Display & Cache"
-        SettingsPage.ABOUT -> "About & Diagnostics"
+        SettingsPage.ABOUT -> "About"
     }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = BgObsidian,
+        containerColor = p.bg,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = SurfaceSlate,
-                    titleContentColor = TextPrimary
-                ),
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (page == SettingsPage.HOME) viewModel.closeSettings()
-                            else viewModel.navigateSettings(SettingsPage.HOME)
-                        }
+            Surface(color = p.surfaceGlass, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.statusBarsPadding()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        IconButton(onClick = goBack) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = p.textPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = p.textPrimary
+                        )
                     }
-                },
-                title = { Text(title, style = MaterialTheme.typography.titleMedium) }
-            )
+                    HorizontalDivider(color = p.borderSubtle)
+                }
+            }
         }
     ) { padding ->
         Column(
@@ -135,12 +163,13 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (page) {
                 SettingsPage.HOME -> SettingsHomeContent(state, viewModel)
+                SettingsPage.APPEARANCE -> AppearanceSettingsContent(state, viewModel)
                 SettingsPage.GITHUB -> GitHubSettingsContent(state, viewModel)
                 SettingsPage.SECURITY -> SecuritySettingsContent(state, viewModel)
                 SettingsPage.PROMPTS -> PromptSettingsContent(state, viewModel)
@@ -153,82 +182,390 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
-    val s = state.settings
-    SettingsNavCard(
-        icon = Icons.Default.Cloud,
-        title = "GitHub Bridge",
-        subtitle = if (s.isConfigured) "${s.owner}/${s.repo}" else "Not connected — tap to configure",
-        onClick = { viewModel.navigateSettings(SettingsPage.GITHUB) }
-    )
-    SettingsNavCard(
-        icon = Icons.Default.Lock,
-        title = "Security & Encryption",
-        subtitle = when {
-            !s.encryptGitHubChats -> "Local encrypted • GitHub E2EE disabled"
-            s.hasValidEncryptionKey -> "AES-256-GCM active (local + GitHub E2EE)"
-            else -> "Action needed — set Chat Encryption Key"
-        },
-        onClick = { viewModel.navigateSettings(SettingsPage.SECURITY) }
-    )
-    SettingsNavCard(
-        icon = Icons.Default.Psychology,
-        title = "System Prompt & Context",
-        subtitle = "${if (s.useHistory) "${s.maxHistoryTurns} turns" else "No history"} • ${if (s.useRag) "RAG top-${s.ragTopK}" else "RAG off"}",
-        onClick = { viewModel.navigateSettings(SettingsPage.PROMPTS) }
-    )
-    SettingsNavCard(
-        icon = Icons.Default.Speed,
-        title = "Model & Timer",
-        subtitle = "${s.modeEnum.shortLabel} default • ${s.pollIntervalSeconds}s poll • ${s.waitTimeoutSeconds / 60}m timeout",
-        onClick = { viewModel.navigateSettings(SettingsPage.MODEL) }
-    )
-    SettingsNavCard(
-        icon = Icons.Default.Palette,
-        title = "Display & Cache",
-        subtitle = "Markdown ${if (s.renderMarkdown) "on" else "off"} • Timer badge ${if (s.showTimerBadge) "on" else "off"}",
-        onClick = { viewModel.navigateSettings(SettingsPage.DISPLAY) }
-    )
-    SettingsNavCard(
-        icon = Icons.Default.Info,
-        title = "About & Diagnostics",
-        subtitle = "Cyber LLM v0.4.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
-        onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
+private fun SectionLabel(text: String) {
+    val p = CyberTheme.palette
+    Text(
+        text = text.uppercase(),
+        fontFamily = OutfitFont,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.sp,
+        color = p.textMuted,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp)
     )
 }
 
 @Composable
-private fun SettingsNavCard(
+private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val s = state.settings
+    val p = CyberTheme.palette
+
+    SectionLabel("Look & Feel")
+    SettingsGroup {
+        SettingsRow(
+            icon = Icons.Rounded.Palette,
+            iconTint = p.accent,
+            iconBg = p.accentSoft,
+            title = "Theme Studio",
+            subtitle = "${s.themeEnum.label} • ${s.darkModeEnum.label}",
+            onClick = { viewModel.navigateSettings(SettingsPage.APPEARANCE) }
+        )
+        HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(start = 58.dp))
+        SettingsRow(
+            icon = Icons.Rounded.Tune,
+            iconTint = p.accentSecondary,
+            iconBg = p.accentSecondarySoft,
+            title = "Display & Cache",
+            subtitle = "Markdown ${if (s.renderMarkdown) "on" else "off"} • Timer ${if (s.showTimerBadge) "on" else "off"}",
+            onClick = { viewModel.navigateSettings(SettingsPage.DISPLAY) }
+        )
+    }
+
+    SectionLabel("Connection & Security")
+    SettingsGroup {
+        SettingsRow(
+            icon = Icons.Rounded.Cloud,
+            iconTint = p.accentSecondary,
+            iconBg = p.accentSecondarySoft,
+            title = "GitHub Bridge",
+            subtitle = if (s.isConfigured) "${s.owner}/${s.repo}" else "Not connected — tap to set up",
+            onClick = { viewModel.navigateSettings(SettingsPage.GITHUB) }
+        )
+        HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(start = 58.dp))
+        SettingsRow(
+            icon = Icons.Rounded.Lock,
+            iconTint = if (s.encryptGitHubChats && !s.hasValidEncryptionKey) p.warning else p.accent,
+            iconBg = if (s.encryptGitHubChats && !s.hasValidEncryptionKey) p.warningSoft else p.accentSoft,
+            title = "Security & Encryption",
+            subtitle = when {
+                !s.encryptGitHubChats -> "Local encrypted • GitHub E2EE off"
+                s.hasValidEncryptionKey -> "AES-256-GCM active (local + E2EE)"
+                else -> "Action needed — set Encryption Key"
+            },
+            onClick = { viewModel.navigateSettings(SettingsPage.SECURITY) }
+        )
+    }
+
+    SectionLabel("Intelligence")
+    SettingsGroup {
+        SettingsRow(
+            icon = Icons.Rounded.Psychology,
+            iconTint = p.warning,
+            iconBg = p.warningSoft,
+            title = "Prompt & Context",
+            subtitle = "${if (s.useHistory) "${s.maxHistoryTurns} turns" else "No memory"} • ${if (s.useRag) "RAG top-${s.ragTopK}" else "RAG off"}",
+            onClick = { viewModel.navigateSettings(SettingsPage.PROMPTS) }
+        )
+        HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(start = 58.dp))
+        SettingsRow(
+            icon = Icons.Rounded.Speed,
+            iconTint = p.accent,
+            iconBg = p.accentSoft,
+            title = "Model & Timer",
+            subtitle = "${s.modeEnum.shortLabel} default • ${s.pollIntervalSeconds}s poll • ${s.waitTimeoutSeconds / 60}m timeout",
+            onClick = { viewModel.navigateSettings(SettingsPage.MODEL) }
+        )
+    }
+
+    SectionLabel("App")
+    SettingsGroup {
+        SettingsRow(
+            icon = Icons.Rounded.Info,
+            iconTint = p.textSecondary,
+            iconBg = p.surfaceElevated,
+            title = "About",
+            subtitle = "Cyber LLM v0.5.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroup(content: @Composable () -> Unit) {
+    val p = CyberTheme.palette
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = p.surface,
+        border = BorderStroke(1.dp, p.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column { content() }
+    }
+}
+
+@Composable
+private fun SettingsRow(
     icon: ImageVector,
+    iconTint: Color,
+    iconBg: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, BorderSubtle),
+    val p = CyberTheme.palette
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = iconBg,
+            modifier = Modifier.size(34.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                fontFamily = OutfitFont,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = p.textPrimary
+            )
+            Text(
+                subtitle,
+                fontFamily = OutfitFont,
+                fontSize = 12.sp,
+                color = p.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun AppearanceSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
+    val s = state.settings
+    val activeTheme = s.themeEnum
+    val activeMode = s.darkModeEnum
+
+    // Live interactive mini chat preview
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = p.bg,
+        border = BorderStroke(1.dp, p.border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp),
+                    color = p.userBubble,
+                    border = BorderStroke(1.dp, p.userBubbleBorder)
+                ) {
+                    Text(
+                        "Audit this GitHub workflow",
+                        fontFamily = OutfitFont,
+                        fontSize = 12.5.sp,
+                        color = p.textPrimary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    BrandEmblem(size = 20.dp, cornerRadius = 6.dp)
+                    Text(
+                        "cyber-llm",
+                        fontFamily = OutfitFont,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.textPrimary
+                    )
+                    Surface(shape = CircleShape, color = p.accentSoft) {
+                        Text(
+                            "AES-256",
+                            fontFamily = JetBrainsMono,
+                            fontSize = 9.sp,
+                            color = p.accent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    "Found an inline secret interpolation risk. Move it to env: first.",
+                    fontFamily = OutfitFont,
+                    fontSize = 12.5.sp,
+                    color = p.textSecondary
+                )
+            }
+        }
+    }
+
+    SectionLabel("Appearance Mode")
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = p.surface,
+        border = BorderStroke(1.dp, p.borderSubtle),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = AccentEmerald, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            listOf(
+                Triple(DarkModeOption.SYSTEM, "System", Icons.Rounded.PhoneAndroid),
+                Triple(DarkModeOption.DARK, "Dark", Icons.Rounded.DarkMode),
+                Triple(DarkModeOption.LIGHT, "Light", Icons.Rounded.LightMode)
+            ).forEach { (opt, label, icon) ->
+                val selected = activeMode == opt
+                Surface(
+                    shape = RoundedCornerShape(11.dp),
+                    color = if (selected) p.accentSoft else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, p.accent.copy(alpha = 0.35f)) else null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(11.dp))
+                        .clickable { viewModel.setDarkMode(opt) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = if (selected) p.accent else p.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            label,
+                            fontFamily = OutfitFont,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) p.accent else p.textSecondary
+                        )
+                    }
+                }
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+        }
+    }
+
+    SectionLabel("Color Palette")
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        AppThemeId.entries.forEach { theme ->
+            val preview = resolvePalette(theme, isDark = p.isDark)
+            val selected = activeTheme == theme
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = p.surface,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) p.accent else p.borderSubtle
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { viewModel.setTheme(theme) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(13.dp)
+                ) {
+                    // Dual-tone palette swatch
+                    Surface(
+                        shape = RoundedCornerShape(11.dp),
+                        color = preview.bg,
+                        border = BorderStroke(1.dp, preview.border),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(preview.accent)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .align(Alignment.BottomStart)
+                                    .clip(CircleShape)
+                                    .background(preview.accentSecondary)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            theme.label,
+                            fontFamily = OutfitFont,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.textPrimary
+                        )
+                        Text(
+                            theme.tagline,
+                            fontFamily = OutfitFont,
+                            fontSize = 12.sp,
+                            color = p.textMuted
+                        )
+                    }
+                    if (selected) {
+                        Surface(
+                            shape = CircleShape,
+                            color = p.accent,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = p.onAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
+private fun themedTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = CyberTheme.palette.accent,
+    unfocusedBorderColor = CyberTheme.palette.border,
+    focusedLabelColor = CyberTheme.palette.accent,
+    unfocusedLabelColor = CyberTheme.palette.textMuted,
+    focusedTextColor = CyberTheme.palette.textPrimary,
+    unfocusedTextColor = CyberTheme.palette.textPrimary,
+    cursorColor = CyberTheme.palette.accent,
+    focusedContainerColor = CyberTheme.palette.surface,
+    unfocusedContainerColor = CyberTheme.palette.surface,
+)
+
+@Composable
 private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
     var owner by remember(state.settings.owner) { mutableStateOf(state.settings.owner) }
     var repo by remember(state.settings.repo) { mutableStateOf(state.settings.repo) }
     var token by remember(state.settings.token) { mutableStateOf(state.settings.token) }
@@ -237,13 +574,15 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
     Text(
         "Token stays strictly on this device (cloud backup and device transfer are disabled).",
         style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary
+        color = p.textSecondary
     )
     OutlinedTextField(
         value = owner,
         onValueChange = { owner = it },
         label = { Text("GitHub owner / username") },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
         modifier = Modifier.fillMaxWidth()
     )
     OutlinedTextField(
@@ -251,6 +590,8 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
         onValueChange = { repo = it },
         label = { Text("Repository name") },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
         modifier = Modifier.fillMaxWidth()
     )
     OutlinedTextField(
@@ -258,36 +599,40 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
         onValueChange = { token = it },
         label = { Text("Fine-grained Personal Access Token") },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
         visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
             IconButton(onClick = { showToken = !showToken }) {
                 Icon(
-                    if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = "Toggle token visibility"
+                    if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = "Toggle token visibility",
+                    tint = p.textMuted
                 )
             }
         },
         modifier = Modifier.fillMaxWidth()
     )
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(14.dp),
+        color = p.surface,
+        border = BorderStroke(1.dp, p.borderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "PAT Scopes (single repo):\n• Issues: Read and write\n• Actions: Read (write for Cancel/Warm Cache)\n• Contents: Read & write (optional, for System Prompt sync)",
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = TextSecondary,
-            modifier = Modifier.padding(12.dp)
+            text = "PAT Scopes (single repo):\n• Issues: Read and write\n• Actions: Read (write for Cancel/Warm Cache)\n• Contents: Read & write (optional, for prompt sync)",
+            fontFamily = JetBrainsMono,
+            fontSize = 11.sp,
+            lineHeight = 16.5.sp,
+            color = p.textSecondary,
+            modifier = Modifier.padding(14.dp)
         )
     }
     if (state.connectionMessage != null) {
         Text(
             text = state.connectionMessage,
             style = MaterialTheme.typography.bodySmall,
-            color = if (state.connectionOk == true) AccentEmerald else DangerRed
+            color = if (state.connectionOk == true) p.accent else p.danger
         )
     }
     Button(
@@ -297,19 +642,21 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
             )
         },
         enabled = !state.isTestingConnection && owner.isNotBlank() && repo.isNotBlank() && token.isNotBlank(),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
     ) {
         if (state.isTestingConnection) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = TextPrimary)
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = p.onAccent)
         } else {
-            Text("Save & Test Connection")
+            Text("Save & Test Connection", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
 private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
     val s = state.settings
     val context = LocalContext.current
     var encryptGitHub by remember(s.encryptGitHubChats) { mutableStateOf(s.encryptGitHubChats) }
@@ -320,55 +667,65 @@ private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel
     val keyValid = ChatCrypto.isValidKey(cleanKey)
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, if (keyValid || !encryptGitHub) AccentEmerald.copy(alpha = 0.45f) else AccentAmber.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(16.dp),
+        color = p.surface,
+        border = BorderStroke(
+            1.dp,
+            if (keyValid || !encryptGitHub) p.accent.copy(alpha = 0.35f) else p.warning.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(
-                    Icons.Default.Lock,
+                    Icons.Rounded.Lock,
                     contentDescription = null,
-                    tint = if (keyValid || !encryptGitHub) AccentEmerald else AccentAmber,
+                    tint = if (keyValid || !encryptGitHub) p.accent else p.warning,
                     modifier = Modifier.size(18.dp)
                 )
                 Text("Encryption Status", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                "• Local device cache & PAT: Encrypted (Android Keystore AES-256-GCM)",
+                "• Local device cache & PAT: Android Keystore AES-256-GCM",
                 style = MaterialTheme.typography.bodySmall,
-                color = AccentEmerald
+                color = p.accent
             )
             Text(
                 text = when {
-                    !encryptGitHub -> "• GitHub E2EE: Disabled (chats sent in plaintext)"
+                    !encryptGitHub -> "• GitHub E2EE: Disabled (plaintext)"
                     keyValid -> "• GitHub E2EE: Active (Issues, titles & replies encrypted)"
                     else -> "• GitHub E2EE: Key missing — set key before sending"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = when {
-                    !encryptGitHub -> DangerRed
-                    keyValid -> AccentEmerald
-                    else -> AccentAmber
+                    !encryptGitHub -> p.danger
+                    keyValid -> p.accent
+                    else -> p.warning
                 }
             )
         }
     }
 
-    SwitchRow("Encrypt GitHub chats (E2EE)", encryptGitHub) { encryptGitHub = it }
+    SettingsGroup {
+        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+            SwitchRow("Encrypt GitHub chats (E2EE)", encryptGitHub) { encryptGitHub = it }
+        }
+    }
 
     OutlinedTextField(
         value = keyText,
         onValueChange = { keyText = it },
         label = { Text("Chat Encryption Key (Base64, 256-bit)") },
         singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
         trailingIcon = {
             IconButton(onClick = { showKey = !showKey }) {
                 Icon(
-                    if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = "Toggle key visibility"
+                    if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = "Toggle key visibility",
+                    tint = p.textMuted
                 )
             }
         },
@@ -377,25 +734,23 @@ private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel
 
     if (cleanKey.isNotEmpty()) {
         Text(
-            text = if (keyValid) "Valid 256-bit AES-GCM key" else "Invalid key — expected 32-byte Base64 string (44 chars)",
+            text = if (keyValid) "Valid 256-bit AES-GCM key" else "Expected 32-byte Base64 string (44 chars)",
             style = MaterialTheme.typography.bodySmall,
-            color = if (keyValid) AccentEmerald else DangerRed
+            color = if (keyValid) p.accent else p.danger
         )
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
             onClick = {
                 keyText = viewModel.generateNewEncryptionKey()
                 showKey = true
                 viewModel.notify("Generated new key — copy to GitHub Secret & save")
             },
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Generate")
         }
@@ -412,9 +767,10 @@ private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel
                 viewModel.notify("Encryption key copied (sensitive)")
             },
             enabled = keyValid,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text("Copy Key")
         }
@@ -423,45 +779,40 @@ private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel
     Button(
         onClick = {
             viewModel.updateSettings(
-                s.copy(
-                    encryptGitHubChats = encryptGitHub,
-                    chatEncryptionKey = cleanKey
-                ),
+                s.copy(encryptGitHubChats = encryptGitHub, chatEncryptionKey = cleanKey),
                 notice = "Security settings saved"
             )
         },
         enabled = !encryptGitHub || keyValid,
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
     ) {
-        Text("Save Encryption Settings")
+        Text("Save Encryption Settings", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold)
     }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(14.dp),
+        color = p.surface,
+        border = BorderStroke(1.dp, p.borderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "GitHub Secret Setup:\n" +
-                "1. Repo → Settings → Secrets and variables → Actions\n" +
-                "2. Set secret name: CHAT_ENCRYPTION_KEY\n" +
-                "3. Paste the exact same Base64 key here and tap Save.\n" +
-                "4. To rotate later, update both the secret and this field.",
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = TextSecondary,
-            modifier = Modifier.padding(12.dp)
+            text = "GitHub Secret Setup:\n1. Repo → Settings → Secrets → Actions\n2. Secret name: CHAT_ENCRYPTION_KEY\n3. Paste the exact same Base64 key here and Save.",
+            fontFamily = JetBrainsMono,
+            fontSize = 11.sp,
+            lineHeight = 16.5.sp,
+            color = p.textSecondary,
+            modifier = Modifier.padding(14.dp)
         )
     }
 
-    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
     OutlinedButton(
         onClick = { viewModel.clearLocalCache() },
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text("Clear Encrypted Local Cache")
     }
@@ -469,6 +820,7 @@ private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel
 
 @Composable
 private fun PromptSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
     val s = state.settings
     var prompt by remember(s.systemPrompt) { mutableStateOf(s.systemPrompt) }
     var useHistory by remember(s.useHistory) { mutableStateOf(s.useHistory) }
@@ -477,12 +829,14 @@ private fun PromptSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
     var topK by remember(s.ragTopK) { mutableFloatStateOf(s.ragTopK.toFloat()) }
 
     val estTokens = (prompt.length / 4.0).roundToInt()
-    Text("System Prompt", style = MaterialTheme.typography.titleMedium)
+    SectionLabel("System Prompt")
     OutlinedTextField(
         value = prompt,
         onValueChange = { prompt = it },
         minLines = 5,
         maxLines = 10,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
         modifier = Modifier.fillMaxWidth()
     )
     Row(
@@ -490,47 +844,56 @@ private fun PromptSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            "${prompt.length} chars (~$estTokens tokens)",
-            style = MaterialTheme.typography.labelSmall,
-            color = TextSecondary
-        )
+        Text("${prompt.length} chars (~$estTokens tok)", style = MaterialTheme.typography.labelSmall, color = p.textMuted)
         TextButton(onClick = { prompt = RepoSettings.DEFAULT_SYSTEM_PROMPT }) {
-            Text("Reset Default", color = AccentCyan)
+            Text("Reset Default", color = p.accentSecondary)
         }
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
             onClick = { viewModel.pullSystemPromptFromRepo() },
             enabled = !state.isSyncingPrompt && s.isConfigured,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) { Text("Pull Repo") }
         OutlinedButton(
             onClick = { viewModel.pushSystemPromptToRepo(prompt) },
             enabled = !state.isSyncingPrompt && s.isConfigured,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) { Text("Push Repo") }
     }
     if (state.promptSyncMessage != null) {
-        Text(state.promptSyncMessage, style = MaterialTheme.typography.bodySmall, color = AccentCyan)
+        Text(state.promptSyncMessage, style = MaterialTheme.typography.bodySmall, color = p.accentSecondary)
     }
 
-    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-    Text("Conversation Context & RAG", style = MaterialTheme.typography.titleMedium)
-
-    SwitchRow("Multi-turn conversation memory", useHistory) { useHistory = it }
-    if (useHistory) {
-        Text("Max prior turns sent: ${maxTurns.roundToInt()}", style = MaterialTheme.typography.bodySmall)
-        Slider(value = maxTurns, onValueChange = { maxTurns = it }, valueRange = 0f..10f, steps = 9)
-    }
-
-    SwitchRow("Include local RAG knowledge snippets", useRag) { useRag = it }
-    if (useRag) {
-        Text("RAG snippets (top_k): ${topK.roundToInt()}", style = MaterialTheme.typography.bodySmall)
-        Slider(value = topK, onValueChange = { topK = it }, valueRange = 1f..8f, steps = 6)
+    SectionLabel("Memory & RAG")
+    SettingsGroup {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+            SwitchRow("Multi-turn conversation memory", useHistory) { useHistory = it }
+            if (useHistory) {
+                Text("Prior turns sent: ${maxTurns.roundToInt()}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Slider(
+                    value = maxTurns,
+                    onValueChange = { maxTurns = it },
+                    valueRange = 0f..10f,
+                    steps = 9,
+                    colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+                )
+            }
+            HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+            SwitchRow("Include local RAG snippets", useRag) { useRag = it }
+            if (useRag) {
+                Text("Top-K snippets: ${topK.roundToInt()}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
+                Slider(
+                    value = topK,
+                    onValueChange = { topK = it },
+                    valueRange = 1f..8f,
+                    steps = 6,
+                    colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+                )
+            }
+        }
     }
 
     Button(
@@ -543,16 +906,18 @@ private fun PromptSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
                     useRag = useRag,
                     ragTopK = topK.roundToInt()
                 ),
-                notice = "Prompt & context settings saved"
+                notice = "Prompt & context saved"
             )
         },
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
-    ) { Text("Save Prompt & Context") }
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+    ) { Text("Save Prompt & Context", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable
 private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
     val s = state.settings
     var modeId by remember(s.defaultMode) { mutableStateOf(s.defaultMode) }
     var temp by remember(s.temperature) { mutableFloatStateOf(s.temperature) }
@@ -560,37 +925,62 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
     var pollSec by remember(s.pollIntervalSeconds) { mutableFloatStateOf(s.pollIntervalSeconds.toFloat()) }
     var timeoutMin by remember(s.waitTimeoutSeconds) { mutableFloatStateOf((s.waitTimeoutSeconds / 60f)) }
 
-    Text("Default Chat Mode", style = MaterialTheme.typography.titleMedium)
+    SectionLabel("Default Model")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ModelMode.entries.forEach { mode ->
             FilterChip(
                 selected = modeId == mode.id,
                 onClick = { modeId = mode.id },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = p.accentSoft,
+                    selectedLabelColor = p.accent
+                ),
                 label = { Text("${mode.name.lowercase().replaceFirstChar { it.uppercase() }} (${mode.shortLabel})") }
             )
         }
     }
     Text(
-        text = "Deep = Foundation-Sec-8B-Reasoning (strongest, ~2-5m)\nFast = qwen2.5:3b (lighter, faster replies)",
+        text = "Deep = Foundation-Sec-8B-Reasoning (~2–5m)\nFast = qwen2.5:3b (lighter, quicker replies)",
         style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary
+        color = p.textSecondary
     )
 
-    Spacer(Modifier.height(4.dp))
-    Text("Temperature: ${"%.2f".format(temp)}", style = MaterialTheme.typography.bodySmall)
-    Slider(value = temp, onValueChange = { temp = it }, valueRange = 0f..1f)
-
-    Text("Context window (num_ctx): ${numCtx.roundToInt()}", style = MaterialTheme.typography.bodySmall)
-    Slider(value = numCtx, onValueChange = { numCtx = it }, valueRange = 1024f..8192f, steps = 6)
-
-    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-    Text("Timer & Polling", style = MaterialTheme.typography.titleMedium)
-
-    Text("GitHub poll interval: ${pollSec.roundToInt()}s (timer still ticks every 1s)", style = MaterialTheme.typography.bodySmall)
-    Slider(value = pollSec, onValueChange = { pollSec = it }, valueRange = 6f..20f, steps = 13)
-
-    Text("Max wait timeout: ${timeoutMin.roundToInt()} min", style = MaterialTheme.typography.bodySmall)
-    Slider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 2f..12f, steps = 9)
+    SettingsGroup {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Temperature: ${"%.2f".format(temp)}", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = temp,
+                onValueChange = { temp = it },
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+            )
+            Text("Context window (num_ctx): ${numCtx.roundToInt()}", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = numCtx,
+                onValueChange = { numCtx = it },
+                valueRange = 1024f..8192f,
+                steps = 6,
+                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+            )
+            HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+            Text("GitHub poll interval: ${pollSec.roundToInt()}s", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = pollSec,
+                onValueChange = { pollSec = it },
+                valueRange = 6f..20f,
+                steps = 13,
+                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+            )
+            Text("Max wait timeout: ${timeoutMin.roundToInt()} min", style = MaterialTheme.typography.bodySmall)
+            Slider(
+                value = timeoutMin,
+                onValueChange = { timeoutMin = it },
+                valueRange = 2f..12f,
+                steps = 9,
+                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+            )
+        }
+    }
 
     Button(
         onClick = {
@@ -607,22 +997,19 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
                 notice = "Model & timer settings saved"
             )
         },
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
-    ) { Text("Save Model & Timer") }
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.onAccent)
+    ) { Text("Save Model & Timer", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold) }
 
-    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-    Text("Runner Actions", style = MaterialTheme.typography.titleMedium)
+    SectionLabel("Runner Actions")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         OutlinedButton(
             onClick = {
-                viewModel.triggerWorkflow(
-                    "cache-model.yml",
-                    "Cache qwen2.5:3b",
-                    mapOf("model" to "qwen2.5:3b")
-                )
+                viewModel.triggerWorkflow("cache-model.yml", "Cache qwen2.5:3b", mapOf("model" to "qwen2.5:3b"))
             },
             enabled = !state.isDispatchingWorkflow && s.isConfigured,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) { Text("Cache 3B") }
         OutlinedButton(
@@ -630,67 +1017,93 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
                 viewModel.triggerWorkflow("rag-index.yml", "RAG Index", mapOf("backend" to "tfidf"))
             },
             enabled = !state.isDispatchingWorkflow && s.isConfigured,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
         ) { Text("Rebuild RAG") }
     }
     if (state.dispatchMessage != null) {
-        Text(state.dispatchMessage, style = MaterialTheme.typography.bodySmall, color = AccentCyan)
+        Text(state.dispatchMessage, style = MaterialTheme.typography.bodySmall, color = p.accentSecondary)
     }
 }
 
 @Composable
 private fun DisplaySettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val p = CyberTheme.palette
     val s = state.settings
-    SwitchRow("Render rich Markdown formatting", s.renderMarkdown) {
-        viewModel.updateSettings(s.copy(renderMarkdown = it))
+    SettingsGroup {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+            SwitchRow("Render rich Markdown formatting", s.renderMarkdown) {
+                viewModel.updateSettings(s.copy(renderMarkdown = it))
+            }
+            HorizontalDivider(color = p.borderSubtle)
+            SwitchRow("Show response timer badge", s.showTimerBadge) {
+                viewModel.updateSettings(s.copy(showTimerBadge = it))
+            }
+            HorizontalDivider(color = p.borderSubtle)
+            SwitchRow("Auto-expand Reasoning Trace", s.autoExpandReasoning) {
+                viewModel.updateSettings(s.copy(autoExpandReasoning = it))
+            }
+            HorizontalDivider(color = p.borderSubtle)
+            SwitchRow("Auto-expand RAG Sources", s.autoExpandSources) {
+                viewModel.updateSettings(s.copy(autoExpandSources = it))
+            }
+            HorizontalDivider(color = p.borderSubtle)
+            SwitchRow("Compact message text", s.compactText) {
+                viewModel.updateSettings(s.copy(compactText = it))
+            }
+        }
     }
-    SwitchRow("Show response timer badge", s.showTimerBadge) {
-        viewModel.updateSettings(s.copy(showTimerBadge = it))
-    }
-    SwitchRow("Auto-expand Reasoning Trace", s.autoExpandReasoning) {
-        viewModel.updateSettings(s.copy(autoExpandReasoning = it))
-    }
-    SwitchRow("Auto-expand RAG Sources", s.autoExpandSources) {
-        viewModel.updateSettings(s.copy(autoExpandSources = it))
-    }
-    SwitchRow("Compact message text", s.compactText) {
-        viewModel.updateSettings(s.copy(compactText = it))
-    }
-    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
     OutlinedButton(
         onClick = { viewModel.clearLocalCache() },
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text("Clear Local Chat Cache")
     }
     Text(
-        "Chats and credentials are encrypted locally with Android Keystore AES-256-GCM so threads open fast without storing plaintext on disk.",
+        "Chats and credentials are encrypted locally with Android Keystore AES-256-GCM.",
         style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary
+        color = p.textMuted
     )
 }
 
 @Composable
 private fun AboutSettingsContent(state: ChatUiState) {
+    val p = CyberTheme.palette
     val context = LocalContext.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceElevated,
-        border = BorderStroke(1.dp, BorderSubtle),
+        shape = RoundedCornerShape(18.dp),
+        color = p.surface,
+        border = BorderStroke(1.dp, p.borderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Cyber LLM Android", style = MaterialTheme.typography.titleMedium)
-            Text("Version 0.4.0 (build 4)", style = MaterialTheme.typography.labelSmall, color = AccentEmerald)
+        Column(
+            modifier = Modifier.padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BrandEmblem(size = 64.dp, cornerRadius = 18.dp)
+            Spacer(Modifier.height(2.dp))
+            Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
+            Surface(shape = CircleShape, color = p.accentSoft) {
+                Text(
+                    "v0.5.0 • build 5",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.accent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
             Text(
-                "Repository: ${state.settings.owner.ifBlank { "—" }}/${state.settings.repo.ifBlank { "—" }}",
-                style = MaterialTheme.typography.bodySmall
+                "Repo: ${state.settings.owner.ifBlank { "—" }}/${state.settings.repo.ifBlank { "—" }}",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textSecondary
             )
             Text(
-                "Last run phase: ${state.workflowStatus?.currentPhaseLabel ?: "No recent run"}",
-                style = MaterialTheme.typography.bodySmall
+                "Last run: ${state.workflowStatus?.currentPhaseLabel ?: "No recent run"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = p.textMuted
             )
         }
     }
@@ -700,6 +1113,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
                 val url = "https://github.com/${state.settings.owner}/${state.settings.repo}/releases"
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
             },
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         ) { Text("Open GitHub Releases") }
     }
@@ -707,14 +1121,31 @@ private fun AboutSettingsContent(state: ChatUiState) {
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val p = CyberTheme.palette
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(
+            label,
+            fontFamily = OutfitFont,
+            fontSize = 14.sp,
+            color = p.textPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = p.onAccent,
+                checkedTrackColor = p.accent,
+                uncheckedThumbColor = p.textMuted,
+                uncheckedTrackColor = p.surfaceElevated,
+                uncheckedBorderColor = p.border
+            )
+        )
     }
 }

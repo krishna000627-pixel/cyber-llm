@@ -5,6 +5,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,24 +27,35 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,16 +67,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,8 +83,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,15 +98,9 @@ import com.cyberllm.chat.data.ChatThread
 import com.cyberllm.chat.data.ModelMode
 import com.cyberllm.chat.data.ReplyParser
 import com.cyberllm.chat.ui.settings.SettingsScreen
-import com.cyberllm.chat.ui.theme.AccentCyan
-import com.cyberllm.chat.ui.theme.AccentEmerald
-import com.cyberllm.chat.ui.theme.BgObsidian
-import com.cyberllm.chat.ui.theme.BorderSubtle
-import com.cyberllm.chat.ui.theme.DangerRed
-import com.cyberllm.chat.ui.theme.SurfaceElevated
-import com.cyberllm.chat.ui.theme.SurfaceSlate
-import com.cyberllm.chat.ui.theme.TextPrimary
-import com.cyberllm.chat.ui.theme.TextSecondary
+import com.cyberllm.chat.ui.theme.CyberTheme
+import com.cyberllm.chat.ui.theme.JetBrainsMono
+import com.cyberllm.chat.ui.theme.OutfitFont
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -96,6 +108,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun MainScreen(viewModel: ChatViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val p = CyberTheme.palette
 
     if (state.showSettings) {
         SettingsScreen(state = state, viewModel = viewModel)
@@ -138,8 +151,17 @@ fun MainScreen(viewModel: ChatViewModel) {
         }
     }
 
+    val showScrollBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 3 && lastVisible < total - 2
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor = Color.Black.copy(alpha = if (p.isDark) 0.62f else 0.36f),
         drawerContent = {
             ThreadsDrawer(
                 threads = state.threads,
@@ -159,87 +181,64 @@ fun MainScreen(viewModel: ChatViewModel) {
                     scope.launch { drawerState.close() }
                 },
                 onCloseThread = { thread -> viewModel.closeThread(thread) },
-                onRefresh = { viewModel.refreshThreads() }
+                onRefresh = { viewModel.refreshThreads() },
+                onToggleDark = { viewModel.toggleQuickDarkLight(p.isDark) },
+                onOpenAppearance = {
+                    scope.launch { drawerState.close() }
+                    viewModel.openSettings(SettingsPage.APPEARANCE)
+                },
+                onOpenSettings = {
+                    scope.launch { drawerState.close() }
+                    viewModel.openSettings(SettingsPage.HOME)
+                }
             )
         }
     ) {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BgObsidian)
+                .background(p.bg)
                 .imePadding(),
-            containerColor = BgObsidian,
+            containerColor = p.bg,
             topBar = {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = SurfaceSlate,
-                        titleContentColor = TextPrimary
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Chats")
-                        }
-                    },
-                    title = {
-                        Column {
-                            Text(
-                                text = state.activeThread?.title ?: "Cyber LLM",
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            val s = state.settings
-                            val pillText = when {
-                                !s.isConfigured -> "Setup required"
-                                s.encryptGitHubChats && !s.hasValidEncryptionKey -> "Encryption key needed"
-                                state.isAwaitingReply -> {
-                                    "${ReplyParser.formatStopwatch(state.pollElapsedSeconds)} • ${state.workflowStatus?.currentPhaseLabel ?: "Starting"}"
-                                }
-                                else -> buildString {
-                                    state.activeThread?.let { append("#${it.number} • ") }
-                                    append(state.activeMode.shortLabel)
-                                    append(if (s.useHistory) " • ${s.maxHistoryTurns}ctx" else " • 0ctx")
-                                    if (s.useRag) append(" • RAG")
-                                    if (s.encryptGitHubChats && s.hasValidEncryptionKey) append(" • E2EE")
-                                }
-                            }
-                            StatusPill(
-                                label = pillText,
-                                isActive = state.isAwaitingReply,
-                                isError = !s.isConfigured || (s.encryptGitHubChats && !s.hasValidEncryptionKey),
-                                onClick = {
-                                    when {
-                                        !s.isConfigured -> viewModel.openSettings(SettingsPage.GITHUB)
-                                        s.encryptGitHubChats && !s.hasValidEncryptionKey -> viewModel.openSettings(SettingsPage.SECURITY)
-                                        state.isAwaitingReply -> viewModel.openPhaseSheet()
-                                        else -> viewModel.openSettings(SettingsPage.PROMPTS)
-                                    }
-                                }
-                            )
-                        }
-                    },
-                    actions = {
-                        if (state.messages.isNotEmpty()) {
-                            IconButton(
-                                onClick = {
-                                    val share = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, viewModel.exportActiveThreadMarkdown())
-                                    }
-                                    context.startActivity(Intent.createChooser(share, "Export chat"))
-                                }
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = "Export chat")
+                ChatTopBar(
+                    title = state.activeThread?.title ?: "Cyber LLM",
+                    pillText = run {
+                        val s = state.settings
+                        when {
+                            !s.isConfigured -> "Setup required"
+                            s.encryptGitHubChats && !s.hasValidEncryptionKey -> "Key required"
+                            state.isAwaitingReply -> "${ReplyParser.formatStopwatch(state.pollElapsedSeconds)} • ${state.workflowStatus?.currentPhaseLabel ?: "Starting"}"
+                            else -> buildString {
+                                state.activeThread?.let { append("#${it.number} • ") }
+                                append(state.activeMode.shortLabel)
+                                if (s.useRag) append(" • RAG")
+                                if (s.encryptGitHubChats && s.hasValidEncryptionKey) append(" • E2EE")
                             }
                         }
-                        IconButton(onClick = { viewModel.refreshCurrentThread() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    },
+                    isActive = state.isAwaitingReply,
+                    isError = !state.settings.isConfigured || (state.settings.encryptGitHubChats && !state.settings.hasValidEncryptionKey),
+                    hasMessages = state.messages.isNotEmpty(),
+                    onOpenDrawer = { scope.launch { drawerState.open() } },
+                    onTapStatus = {
+                        val s = state.settings
+                        when {
+                            !s.isConfigured -> viewModel.openSettings(SettingsPage.GITHUB)
+                            s.encryptGitHubChats && !s.hasValidEncryptionKey -> viewModel.openSettings(SettingsPage.SECURITY)
+                            state.isAwaitingReply -> viewModel.openPhaseSheet()
+                            else -> viewModel.openSettings(SettingsPage.MODEL)
                         }
-                        IconButton(onClick = { viewModel.openSettings(SettingsPage.HOME) }) {
-                            Icon(Icons.Default.Settings, contentDescription = "Settings")
+                    },
+                    onExport = {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, viewModel.exportActiveThreadMarkdown())
                         }
-                    }
+                        context.startActivity(Intent.createChooser(share, "Export chat"))
+                    },
+                    onRefresh = { viewModel.refreshCurrentThread() },
+                    onOpenSettings = { viewModel.openSettings(SettingsPage.HOME) }
                 )
             },
             bottomBar = {
@@ -247,10 +246,7 @@ fun MainScreen(viewModel: ChatViewModel) {
                     value = draft,
                     onValueChange = { draft = it },
                     activeMode = state.activeMode,
-                    onToggleMode = {
-                        val next = if (state.activeMode == ModelMode.DEEP) ModelMode.FAST else ModelMode.DEEP
-                        viewModel.setActiveMode(next)
-                    },
+                    onSelectMode = { viewModel.setActiveMode(it) },
                     attachedName = attachedName,
                     onClearAttachment = {
                         attachedName = null
@@ -280,95 +276,160 @@ fun MainScreen(viewModel: ChatViewModel) {
                 )
             }
         ) { innerPadding ->
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (state.statusNotice != null) {
-                    Surface(
-                        color = AccentEmerald.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = state.statusNotice.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AccentEmerald,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                // Soft ambient radial glow behind canvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(p.glowPrimary, Color.Transparent),
+                                radius = 780f
+                            )
                         )
-                    }
-                }
+                )
 
-                if (state.error != null) {
-                    Surface(
-                        color = DangerRed.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                Column(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(visible = state.statusNotice != null) {
+                        Surface(
+                            color = p.accentSoft,
+                            border = BorderStroke(1.dp, p.accent.copy(alpha = 0.28f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = state.error.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = DangerRed,
-                                modifier = Modifier.weight(1f)
+                                text = state.statusNotice.orEmpty(),
+                                fontFamily = OutfitFont,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = p.accent,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
-                            IconButton(
-                                onClick = { viewModel.clearError() },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Dismiss error",
-                                    tint = DangerRed,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                when {
-                    state.isLoadingMessages -> {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = AccentEmerald)
                         }
                     }
 
-                    state.messages.isEmpty() && !state.isAwaitingReply -> {
-                        EmptyState(
-                            isConfigured = state.settings.isConfigured,
-                            mode = state.activeMode,
-                            quickPrompts = state.settings.quickPrompts,
-                            onConfigure = { viewModel.openSettings(SettingsPage.GITHUB) },
-                            onPickPrompt = { viewModel.sendPrompt(it) }
-                        )
-                    }
-
-                    else -> {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                    AnimatedVisibility(visible = state.error != null) {
+                        Surface(
+                            color = p.dangerSoft,
+                            border = BorderStroke(1.dp, p.danger.copy(alpha = 0.38f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
                         ) {
-                            items(state.messages, key = { it.id }) { msg ->
-                                MessageBubble(message = msg, settings = state.settings)
-                            }
-                            if (state.isAwaitingReply) {
-                                item(key = "waiting-indicator") {
-                                    WaitingReplyBubble(
-                                        elapsedSeconds = state.pollElapsedSeconds,
-                                        pollIntervalSeconds = state.settings.pollIntervalSeconds,
-                                        workflowStatus = state.workflowStatus,
-                                        modelLabel = state.activeMode.shortLabel,
-                                        onTapPhase = { viewModel.openPhaseSheet() },
-                                        onStop = { viewModel.stopPolling() }
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = state.error.orEmpty(),
+                                    fontFamily = OutfitFont,
+                                    fontSize = 12.5.sp,
+                                    color = p.danger,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { viewModel.clearError() },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = p.danger,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    when {
+                        state.isLoadingMessages -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = p.accent, trackColor = p.accentSoft)
+                            }
+                        }
+
+                        state.messages.isEmpty() && !state.isAwaitingReply -> {
+                            EmptyState(
+                                isConfigured = state.settings.isConfigured,
+                                isEncrypted = state.settings.encryptGitHubChats && state.settings.hasValidEncryptionKey,
+                                mode = state.activeMode,
+                                quickPrompts = state.settings.quickPrompts,
+                                onConfigure = { viewModel.openSettings(SettingsPage.GITHUB) },
+                                onPickPrompt = { viewModel.sendPrompt(it) }
+                            )
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = 20.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(state.messages, key = { it.id }) { msg ->
+                                    MessageBubble(message = msg, settings = state.settings)
+                                }
+                                if (state.isAwaitingReply) {
+                                    item(key = "waiting-indicator") {
+                                        WaitingReplyBubble(
+                                            elapsedSeconds = state.pollElapsedSeconds,
+                                            pollIntervalSeconds = state.settings.pollIntervalSeconds,
+                                            workflowStatus = state.workflowStatus,
+                                            modelLabel = state.activeMode.shortLabel,
+                                            onTapPhase = { viewModel.openPhaseSheet() },
+                                            onStop = { viewModel.stopPolling() }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Floating scroll-to-bottom button
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showScrollBottom,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = p.surface,
+                        border = BorderStroke(1.dp, p.border),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch {
+                                    val last = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+                                    listState.animateScrollToItem(last)
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.ArrowDownward,
+                                contentDescription = "Scroll to latest",
+                                tint = p.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -392,6 +453,88 @@ fun MainScreen(viewModel: ChatViewModel) {
 }
 
 @Composable
+private fun ChatTopBar(
+    title: String,
+    pillText: String,
+    isActive: Boolean,
+    isError: Boolean,
+    hasMessages: Boolean,
+    onOpenDrawer: () -> Unit,
+    onTapStatus: () -> Unit,
+    onExport: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val p = CyberTheme.palette
+    Surface(
+        color = p.surfaceGlass,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.statusBarsPadding()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onOpenDrawer) {
+                    Icon(Icons.Rounded.Menu, contentDescription = "Chats", tint = p.textPrimary)
+                }
+                Spacer(Modifier.width(2.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = title,
+                        fontFamily = OutfitFont,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    StatusPill(
+                        label = pillText,
+                        isActive = isActive,
+                        isError = isError,
+                        onClick = onTapStatus
+                    )
+                }
+                if (hasMessages) {
+                    IconButton(onClick = onExport, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "Export chat",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onRefresh, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Refresh",
+                        tint = p.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        Icons.Rounded.Settings,
+                        contentDescription = "Settings",
+                        tint = p.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            HorizontalDivider(color = p.borderSubtle)
+        }
+    }
+}
+
+@Composable
 private fun ThreadsDrawer(
     threads: List<ChatThread>,
     activeNumber: Int?,
@@ -400,8 +543,12 @@ private fun ThreadsDrawer(
     onNewChat: () -> Unit,
     onSelect: (ChatThread) -> Unit,
     onCloseThread: (ChatThread) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onToggleDark: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
+    val p = CyberTheme.palette
     var search by remember { mutableStateOf("") }
     val filtered = remember(threads, search) {
         if (search.isBlank()) threads
@@ -411,114 +558,293 @@ private fun ThreadsDrawer(
     }
 
     ModalDrawerSheet(
-        drawerContainerColor = SurfaceSlate,
-        modifier = Modifier.fillMaxHeight()
+        drawerContainerColor = p.surface,
+        drawerContentColor = p.textPrimary,
+        modifier = Modifier
+            .width(304.dp)
+            .fillMaxHeight()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            // Drawer brand header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(11.dp)
             ) {
+                BrandEmblem(size = 38.dp, cornerRadius = 11.dp)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Chats", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Cyber LLM",
+                        fontFamily = OutfitFont,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.textPrimary
+                    )
                     Text(
                         text = repoLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        fontFamily = JetBrainsMono,
+                        fontSize = 10.sp,
+                        color = p.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh chats")
+                IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.Refresh,
+                        contentDescription = "Refresh chats",
+                        tint = p.textSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Button(
                 onClick = onNewChat,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = p.accent,
+                    contentColor = p.onAccent
+                ),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New Chat")
+                Text("New conversation", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold)
             }
 
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("Search chats…", style = MaterialTheme.typography.bodySmall) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+            Spacer(Modifier.height(12.dp))
+            // Clean pill search bar
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = p.surfaceElevated,
+                border = BorderStroke(1.dp, p.borderSubtle),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = p.textMuted,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (search.isEmpty()) {
+                            Text(
+                                "Search threads…",
+                                fontFamily = OutfitFont,
+                                fontSize = 13.5.sp,
+                                color = p.textMuted
+                            )
+                        }
+                        BasicTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = OutfitFont,
+                                fontSize = 13.5.sp,
+                                color = p.textPrimary
+                            ),
+                            cursorBrush = SolidColor(p.accent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (search.isNotEmpty()) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = p.textMuted,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clickable { search = "" }
+                        )
+                    }
+                }
+            }
 
-            Spacer(Modifier.height(10.dp))
-            HorizontalDivider(color = BorderSubtle)
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "RECENT THREADS",
+                    fontFamily = OutfitFont,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                    color = p.textMuted
+                )
+                Text(
+                    "${filtered.size}",
+                    fontFamily = JetBrainsMono,
+                    fontSize = 10.sp,
+                    color = p.textMuted
+                )
+            }
             Spacer(Modifier.height(8.dp))
 
-            if (isLoading && threads.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = AccentEmerald)
-                }
-            } else if (filtered.isEmpty()) {
-                Text(
-                    text = if (threads.isEmpty()) "No open threads yet." else "No matching chats.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(filtered, key = { it.number }) { thread ->
-                        val selected = thread.number == activeNumber
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) SurfaceElevated else SurfaceSlate,
-                            border = if (selected) BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.4f)) else null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelect(thread) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+            Box(modifier = Modifier.weight(1f)) {
+                if (isLoading && threads.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = p.accent)
+                    }
+                } else if (filtered.isEmpty()) {
+                    Text(
+                        text = if (threads.isEmpty()) "No open threads yet.\nStart a conversation above." else "No threads match \"$search\".",
+                        fontFamily = OutfitFont,
+                        fontSize = 13.sp,
+                        color = p.textMuted,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 14.dp)
+                    )
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        items(filtered, key = { it.number }) { thread ->
+                            val selected = thread.number == activeNumber
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) p.accentSoft else Color.Transparent,
+                                border = if (selected) BorderStroke(1.dp, p.accent.copy(alpha = 0.28f)) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelect(thread) }
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = thread.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "#${thread.number} • ${thread.commentsCount} replies",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onCloseThread(thread) },
-                                    modifier = Modifier.size(30.dp)
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, top = 9.dp, bottom = 9.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        Icons.Default.DeleteOutline,
-                                        contentDescription = "Close chat",
-                                        tint = TextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(3.dp)
+                                                .height(26.dp)
+                                                .clip(CircleShape)
+                                                .background(p.accent)
+                                        )
+                                        Spacer(Modifier.width(9.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = thread.title,
+                                            fontFamily = OutfitFont,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) p.textPrimary else p.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "#${thread.number} • ${thread.commentsCount} replies",
+                                            fontFamily = JetBrainsMono,
+                                            fontSize = 10.sp,
+                                            color = p.textMuted
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onCloseThread(thread) },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Close chat",
+                                            tint = p.textMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Drawer footer: quick theme & settings bar
+            HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(vertical = 10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = p.surfaceElevated,
+                    border = BorderStroke(1.dp, p.borderSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenAppearance)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Palette,
+                            contentDescription = null,
+                            tint = p.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            "Themes",
+                            fontFamily = OutfitFont,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = p.textPrimary
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = p.surfaceElevated,
+                    border = BorderStroke(1.dp, p.borderSubtle),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onToggleDark)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (p.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = "Toggle light/dark",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = p.surfaceElevated,
+                    border = BorderStroke(1.dp, p.borderSubtle),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenSettings)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -529,11 +855,15 @@ private fun ThreadsDrawer(
 @Composable
 private fun EmptyState(
     isConfigured: Boolean,
+    isEncrypted: Boolean,
     mode: ModelMode,
     quickPrompts: List<String>,
     onConfigure: () -> Unit,
     onPickPrompt: (String) -> Unit
 ) {
+    val p = CyberTheme.palette
+    val promptIcons = listOf(Icons.Rounded.Security, Icons.Rounded.Shield, Icons.Rounded.Code)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -541,58 +871,153 @@ private fun EmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Surface(
-            shape = CircleShape,
-            color = SurfaceElevated,
-            border = BorderStroke(1.dp, AccentEmerald.copy(alpha = 0.4f)),
-            modifier = Modifier.size(64.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Terminal,
-                    contentDescription = null,
-                    tint = AccentEmerald,
-                    modifier = Modifier.size(30.dp)
-                )
-            }
+        // Hero emblem with soft aura
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(106.dp)
+                    .background(
+                        Brush.radialGradient(listOf(p.glowPrimary, Color.Transparent))
+                    )
+            )
+            BrandEmblem(size = 72.dp, cornerRadius = 20.dp)
         }
-        Spacer(Modifier.height(16.dp))
-        Text("Cyber LLM Bridge", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(18.dp))
+        Text(
+            text = if (isConfigured) "What should we audit?" else "Connect your bridge",
+            style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
+            color = p.textPrimary
+        )
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (isConfigured) {
-                "Mode: ${mode.displayName} • Multi-turn context & RAG enabled. Tap the top status pill anytime to check live phases or edit prompts."
+                "Encrypted GitHub runner powered by ${mode.displayName}."
             } else {
-                "Connect your GitHub repository and fine-grained PAT to start chatting."
+                "Link your GitHub repo and fine-grained PAT to start encrypted security chats."
             },
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            color = p.textSecondary,
+            modifier = Modifier.padding(horizontal = 12.dp)
         )
-        Spacer(Modifier.height(20.dp))
+
+        if (isConfigured) {
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = p.surface,
+                    border = BorderStroke(1.dp, p.borderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            if (mode == ModelMode.FAST) Icons.Rounded.Bolt else Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = p.accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            "${mode.shortLabel} active",
+                            fontFamily = JetBrainsMono,
+                            fontSize = 10.sp,
+                            color = p.textSecondary
+                        )
+                    }
+                }
+                if (isEncrypted) {
+                    Surface(
+                        shape = CircleShape,
+                        color = p.accentSoft,
+                        border = BorderStroke(1.dp, p.accent.copy(alpha = 0.25f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = p.accent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                "AES-256 E2EE",
+                                fontFamily = JetBrainsMono,
+                                fontSize = 10.sp,
+                                color = p.accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(26.dp))
 
         if (!isConfigured) {
             Button(
                 onClick = onConfigure,
-                colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = p.accent,
+                    contentColor = p.onAccent
+                ),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 13.dp)
             ) {
-                Text("Connect GitHub Repo")
+                Text("Connect GitHub Repo", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold)
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                quickPrompts.forEach { prompt ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                quickPrompts.forEachIndexed { idx, prompt ->
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SurfaceElevated,
-                        border = BorderStroke(1.dp, BorderSubtle),
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.surface,
+                        border = BorderStroke(1.dp, p.borderSubtle),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onPickPrompt(prompt) }
                     ) {
-                        Text(
-                            text = prompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextPrimary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = p.accentSoft,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = promptIcons[idx % promptIcons.size],
+                                        contentDescription = null,
+                                        tint = p.accent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = prompt,
+                                fontFamily = OutfitFont,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.5.sp,
+                                color = p.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = p.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -605,7 +1030,7 @@ private fun ComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
     activeMode: ModelMode,
-    onToggleMode: () -> Unit,
+    onSelectMode: (ModelMode) -> Unit,
     attachedName: String?,
     onClearAttachment: () -> Unit,
     onAttachFile: () -> Unit,
@@ -613,131 +1038,212 @@ private fun ComposerBar(
     isSending: Boolean,
     onSend: () -> Unit
 ) {
-    Surface(
-        color = SurfaceSlate,
-        border = BorderStroke(1.dp, BorderSubtle),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = SurfaceElevated,
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeMode == ModelMode.FAST) AccentCyan.copy(alpha = 0.5f)
-                        else AccentEmerald.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleMode)
-                ) {
-                    Text(
-                        text = if (activeMode == ModelMode.FAST) "⚡ Fast 3B" else "🛡 Deep 8B",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontSize = 11.sp,
-                        color = if (activeMode == ModelMode.FAST) AccentCyan else AccentEmerald,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+    val p = CyberTheme.palette
+    val canSend = enabled && (value.isNotBlank() || attachedName != null)
 
-                if (attachedName != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SurfaceElevated,
-                        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.4f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(listOf(Color.Transparent, p.bg.copy(alpha = 0.92f), p.bg))
+            )
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = p.surface,
+            border = BorderStroke(1.dp, if (value.isNotBlank()) p.accent.copy(alpha = 0.35f) else p.border),
+            shadowElevation = if (p.isDark) 0.dp else 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Attachment chip
+                AnimatedVisibility(visible = attachedName != null) {
+                    if (attachedName != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = p.accentSecondarySoft,
+                            border = BorderStroke(1.dp, p.accentSecondary.copy(alpha = 0.3f)),
+                            modifier = Modifier.padding(start = 4.dp)
                         ) {
-                            Text(
-                                text = attachedName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = AccentCyan,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Remove attachment",
-                                tint = TextSecondary,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable(onClick = onClearAttachment)
-                                    .padding(2.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AttachFile,
+                                    contentDescription = null,
+                                    tint = p.accentSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = attachedName,
+                                    fontFamily = JetBrainsMono,
+                                    fontSize = 10.5.sp,
+                                    color = p.accentSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Remove attachment",
+                                    tint = p.accentSecondary,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clickable(onClick = onClearAttachment)
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(
-                    onClick = onAttachFile,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        Icons.Default.AttachFile,
-                        contentDescription = "Attach file",
-                        tint = TextSecondary
-                    )
-                }
-                OutlinedTextField(
+                // Text input area
+                BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
-                    placeholder = { Text("Ask cyber-llm…", color = TextSecondary) },
-                    modifier = Modifier.weight(1f),
-                    maxLines = 4,
-                    shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = BgObsidian,
-                        unfocusedContainerColor = BgObsidian,
-                        focusedBorderColor = AccentEmerald,
-                        unfocusedBorderColor = BorderSubtle,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
+                    maxLines = 5,
+                    textStyle = TextStyle(
+                        fontFamily = OutfitFont,
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp,
+                        color = p.textPrimary
+                    ),
+                    cursorBrush = SolidColor(p.accent),
+                    decorationBox = { inner ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    text = "Message cyber-llm…",
+                                    fontFamily = OutfitFont,
+                                    fontSize = 15.sp,
+                                    color = p.textMuted
+                                )
+                            }
+                            inner()
+                        }
+                    }
                 )
-                val canSend = enabled && (value.isNotBlank() || attachedName != null)
-                Surface(
-                    shape = CircleShape,
-                    color = if (canSend) AccentEmerald else SurfaceElevated,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clickable(enabled = canSend, onClick = onSend)
+
+                // Compact action row: Attach • Fast/Deep toggle • Send
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        if (isSending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = TextPrimary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                                tint = if (canSend) BgObsidian else TextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = p.surfaceElevated,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onAttachFile)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AttachFile,
+                                    contentDescription = "Attach file",
+                                    tint = p.textSecondary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+
+                        // Segmented Fast / Deep pill
+                        Surface(
+                            shape = CircleShape,
+                            color = p.surfaceElevated,
+                            border = BorderStroke(1.dp, p.borderSubtle)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ModePillSegment(
+                                    label = "3B Fast",
+                                    selected = activeMode == ModelMode.FAST,
+                                    accent = p.accentSecondary,
+                                    onClick = { onSelectMode(ModelMode.FAST) }
+                                )
+                                ModePillSegment(
+                                    label = "8B Deep",
+                                    selected = activeMode == ModelMode.DEEP,
+                                    accent = p.accent,
+                                    onClick = { onSelectMode(ModelMode.DEEP) }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (canSend) p.accent else p.surfaceElevated,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = canSend, onClick = onSend)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (isSending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(17.dp),
+                                    strokeWidth = 2.dp,
+                                    color = p.onAccent
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = "Send",
+                                    tint = if (canSend) p.onAccent else p.textMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ModePillSegment(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val p = CyberTheme.palette
+    Surface(
+        shape = CircleShape,
+        color = if (selected) accent.copy(alpha = if (p.isDark) 0.18f else 0.16f) else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, accent.copy(alpha = 0.35f)) else null,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            fontFamily = JetBrainsMono,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) accent else p.textMuted,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
     }
 }
