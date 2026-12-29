@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
@@ -756,18 +757,53 @@ private fun ThreadsDrawer(
                                         Text(
                                             text = thread.title,
                                             fontFamily = OutfitFont,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                             color = if (selected) p.textPrimary else p.textSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = "#${thread.number} • ${thread.commentsCount} replies",
-                                            fontFamily = JetBrainsMono,
-                                            fontSize = 10.sp,
-                                            color = p.textMuted
-                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "#${thread.number} • ${thread.commentsCount} replies",
+                                                fontFamily = JetBrainsMono,
+                                                fontSize = 10.sp,
+                                                color = p.textMuted
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = if (thread.isEncrypted) p.accentSoft else p.warningSoft,
+                                                border = BorderStroke(
+                                                    0.5.dp,
+                                                    if (thread.isEncrypted) p.accent.copy(alpha = 0.35f)
+                                                    else p.warning.copy(alpha = 0.35f)
+                                                )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (thread.isEncrypted) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                                        contentDescription = null,
+                                                        tint = if (thread.isEncrypted) p.accent else p.warning,
+                                                        modifier = Modifier.size(9.dp)
+                                                    )
+                                                    Text(
+                                                        text = if (thread.isEncrypted) "E2EE" else "plain",
+                                                        fontFamily = JetBrainsMono,
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = if (thread.isEncrypted) p.accent else p.warning
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                     IconButton(
                                         onClick = { onCloseThread(thread) },

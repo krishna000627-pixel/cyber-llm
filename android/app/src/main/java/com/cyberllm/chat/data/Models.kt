@@ -119,7 +119,8 @@ data class ChatThread(
     val title: String,
     val updatedAt: String,
     val commentsCount: Int,
-    val htmlUrl: String
+    val htmlUrl: String,
+    val isEncrypted: Boolean = false
 )
 
 @Serializable

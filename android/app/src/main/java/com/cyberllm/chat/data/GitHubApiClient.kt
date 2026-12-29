@@ -114,6 +114,7 @@ class GitHubApiClient {
             val number = obj["number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
             val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: "Chat #$number"
             val rawBody = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val isEnc = ChatCrypto.isEncryptedBody(rawBody) || rawTitle == ChatCrypto.ENCRYPTED_ISSUE_TITLE
             val resolvedTitle = when {
                 ChatCrypto.isEncryptedBody(rawBody) -> {
                     ReplyParser.extractEncryptedTitle(rawBody, settings.chatEncryptionKey)
@@ -127,7 +128,8 @@ class GitHubApiClient {
                 title = resolvedTitle,
                 updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 commentsCount = obj["comments"]?.jsonPrimitive?.intOrNull ?: 0,
-                htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                isEncrypted = isEnc
             )
         }
     }
@@ -152,7 +154,8 @@ class GitHubApiClient {
             title = if (settings.encryptGitHubChats) realTitle else (obj["title"]?.jsonPrimitive?.contentOrNull ?: realTitle),
             updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             commentsCount = 0,
-            htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            isEncrypted = settings.encryptGitHubChats
         )
     }
 

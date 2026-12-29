@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -62,7 +63,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -271,7 +271,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.5.1 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.5.2 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -870,25 +870,13 @@ private fun PromptSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
             SwitchRow("Multi-turn conversation memory", useHistory) { useHistory = it }
             if (useHistory) {
                 Text("Prior turns sent: ${maxTurns.roundToInt()}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                Slider(
-                    value = maxTurns,
-                    onValueChange = { maxTurns = it },
-                    valueRange = 0f..10f,
-                    steps = 9,
-                    colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-                )
+                SleekSlider(value = maxTurns, onValueChange = { maxTurns = it }, valueRange = 0f..10f)
             }
             HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
             SwitchRow("Include local RAG snippets", useRag) { useRag = it }
             if (useRag) {
                 Text("Top-K snippets: ${topK.roundToInt()}", style = MaterialTheme.typography.bodySmall, color = p.textSecondary)
-                Slider(
-                    value = topK,
-                    onValueChange = { topK = it },
-                    valueRange = 1f..8f,
-                    steps = 6,
-                    colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-                )
+                SleekSlider(value = topK, onValueChange = { topK = it }, valueRange = 1f..8f)
             }
         }
     }
@@ -928,11 +916,25 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
             FilterChip(
                 selected = modeId == mode.id,
                 onClick = { modeId = mode.id },
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = modeId == mode.id,
+                    borderColor = p.border,
+                    selectedBorderColor = p.accent.copy(alpha = 0.5f)
+                ),
                 colors = FilterChipDefaults.filterChipColors(
+                    containerColor = p.surface,
+                    labelColor = p.textSecondary,
                     selectedContainerColor = p.accentSoft,
                     selectedLabelColor = p.accent
                 ),
-                label = { Text("${mode.name.lowercase().replaceFirstChar { it.uppercase() }} (${mode.shortLabel})") }
+                label = {
+                    Text(
+                        "${mode.name.lowercase().replaceFirstChar { it.uppercase() }} (${mode.shortLabel})",
+                        fontFamily = OutfitFont,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             )
         }
     }
@@ -943,39 +945,20 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
     )
 
     SettingsGroup {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Temperature: ${"%.2f".format(temp)}", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = temp,
-                onValueChange = { temp = it },
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-            )
-            Text("Context window (num_ctx): ${numCtx.roundToInt()}", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = numCtx,
-                onValueChange = { numCtx = it },
-                valueRange = 1024f..8192f,
-                steps = 6,
-                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-            )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SliderLabel("Temperature", "%.2f".format(temp))
+            SleekSlider(value = temp, onValueChange = { temp = it }, valueRange = 0f..1f)
+
+            SliderLabel("Context window (num_ctx)", "${(numCtx.roundToInt() / 512) * 512}")
+            SleekSlider(value = numCtx, onValueChange = { numCtx = it }, valueRange = 1024f..8192f)
+
             HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-            Text("GitHub poll interval: ${pollSec.roundToInt()}s", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = pollSec,
-                onValueChange = { pollSec = it },
-                valueRange = 6f..20f,
-                steps = 13,
-                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-            )
-            Text("Max wait timeout: ${timeoutMin.roundToInt()} min", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = timeoutMin,
-                onValueChange = { timeoutMin = it },
-                valueRange = 2f..12f,
-                steps = 9,
-                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
-            )
+
+            SliderLabel("GitHub poll interval", "${pollSec.roundToInt()}s")
+            SleekSlider(value = pollSec, onValueChange = { pollSec = it }, valueRange = 6f..20f)
+
+            SliderLabel("Max wait timeout", "${timeoutMin.roundToInt()} min")
+            SleekSlider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 2f..12f)
         }
     }
 
@@ -1086,7 +1069,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.5.1 • build 6",
+                    "v0.5.2 • build 7",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1114,6 +1097,79 @@ private fun AboutSettingsContent(state: ChatUiState) {
             modifier = Modifier.fillMaxWidth()
         ) { Text("Open GitHub Releases") }
     }
+}
+
+@Composable
+private fun SliderLabel(title: String, valueText: String) {
+    val p = CyberTheme.palette
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            fontFamily = OutfitFont,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = p.textPrimary
+        )
+        Surface(shape = RoundedCornerShape(6.dp), color = p.surfaceElevated) {
+            Text(
+                text = valueText,
+                fontFamily = JetBrainsMono,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = p.accent,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleekSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>
+) {
+    val p = CyberTheme.palette
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        modifier = Modifier.fillMaxWidth(),
+        thumb = {
+            Surface(
+                shape = CircleShape,
+                color = p.accent,
+                border = BorderStroke(2.5.dp, p.surface),
+                shadowElevation = 2.dp,
+                modifier = Modifier.size(18.dp)
+            ) {}
+        },
+        track = { sliderState ->
+            val fraction = ((sliderState.value - sliderState.valueRange.start) /
+                (sliderState.valueRange.endInclusive - sliderState.valueRange.start)
+                    .coerceAtLeast(0.0001f)).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(p.border)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(fraction)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(p.accent)
+                )
+            }
+        }
+    )
 }
 
 @Composable

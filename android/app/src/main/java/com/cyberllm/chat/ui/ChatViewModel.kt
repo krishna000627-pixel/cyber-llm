@@ -524,11 +524,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { api.getThreadMessages(settings, issueNumber) }
                 .onSuccess { msgs ->
                     prefs.saveCachedMessages(issueNumber, msgs)
+                    val anyEnc = msgs.any { it.isEncrypted }
                     val status = api.getLatestWorkflowRun(settings, includeSteps = true)
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val updatedThreads = if (anyEnc) {
+                            state.threads.map { t ->
+                                if (t.number == issueNumber && !t.isEncrypted) t.copy(isEncrypted = true) else t
+                            }
+                        } else state.threads
+                        if (anyEnc && updatedThreads != state.threads) {
+                            prefs.saveCachedThreads(updatedThreads)
+                        }
+                        val updatedActive = if (state.activeThread?.number == issueNumber && anyEnc) {
+                            state.activeThread.copy(isEncrypted = true)
+                        } else state.activeThread
+                        state.copy(
+                            threads = updatedThreads,
+                            activeThread = updatedActive,
                             messages = msgs,
-                            workflowStatus = status ?: it.workflowStatus,
+                            workflowStatus = status ?: state.workflowStatus,
                             isLoadingMessages = false
                         )
                     }

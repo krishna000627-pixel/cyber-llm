@@ -209,6 +209,39 @@ fun MessageBubble(
         }
     }
 
+    if (message.decryptionError) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = p.dangerSoft,
+            border = BorderStroke(1.dp, p.danger.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LockOpen,
+                    contentDescription = "Decryption error",
+                    tint = p.danger,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = message.text,
+                    fontFamily = OutfitFont,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = p.danger,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        return
+    }
+
     if (isUser) {
         Column(
             modifier = Modifier
@@ -233,29 +266,28 @@ fun MessageBubble(
                         fontFamily = OutfitFont,
                         fontSize = if (settings.compactText) 13.5.sp else 15.sp,
                         lineHeight = if (settings.compactText) 19.5.sp else 22.sp,
-                        color = if (message.decryptionError) p.danger else p.textPrimary
+                        color = p.textPrimary
                     )
                 }
             }
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(4.dp))
             Row(
                 modifier = Modifier.padding(end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (message.isEncrypted && !message.decryptionError) {
+                if (message.isEncrypted) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "End-to-end encrypted",
-                        tint = p.textMuted,
-                        modifier = Modifier.size(10.dp)
-                    )
-                } else if (message.decryptionError) {
-                    Icon(
-                        imageVector = Icons.Rounded.LockOpen,
-                        contentDescription = "Decryption error",
-                        tint = p.danger,
+                        tint = p.accent.copy(alpha = 0.85f),
                         modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "E2EE",
+                        fontFamily = JetBrainsMono,
+                        fontSize = 9.5.sp,
+                        color = p.accent.copy(alpha = 0.9f)
                     )
                 } else if (settings.encryptGitHubChats) {
                     Text(
@@ -268,7 +300,7 @@ fun MessageBubble(
                 Text(
                     text = if (copied) "copied" else "copy",
                     fontFamily = OutfitFont,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                     color = if (copied) p.accent else p.textMuted,
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
@@ -349,12 +381,15 @@ fun MessageBubble(
             }
         }
 
-        // Collapsible Reasoning Trace card (above main answer like Claude/DeepSeek)
+        // Collapsible Reasoning Trace card (high contrast in both Light & Dark)
         if (!message.reasoningTrace.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (showReasoning) p.surface else p.surfaceElevated.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, if (showReasoning) p.warning.copy(alpha = 0.35f) else p.borderSubtle),
+                color = p.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (showReasoning) p.warning.copy(alpha = 0.55f) else p.border
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -362,35 +397,44 @@ fun MessageBubble(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showReasoning = !showReasoning }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Psychology,
-                            contentDescription = null,
-                            tint = p.warning,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = p.warningSoft,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = p.warning,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = "Reasoning trace",
                             fontFamily = OutfitFont,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = p.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = if (showReasoning) "Hide" else "Show",
+                            text = if (showReasoning) "Hide" else "View",
                             fontFamily = OutfitFont,
-                            fontSize = 11.5.sp,
-                            color = p.textMuted
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = p.textSecondary
                         )
                         Icon(
                             imageVector = if (showReasoning) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
-                            tint = p.textMuted,
-                            modifier = Modifier.size(16.dp)
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     AnimatedVisibility(
@@ -398,15 +442,19 @@ fun MessageBubble(
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
-                        Column {
-                            HorizontalDivider(color = p.borderSubtle)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(p.surfaceElevated)
+                        ) {
+                            HorizontalDivider(color = p.border)
                             Text(
                                 text = message.reasoningTrace,
                                 fontFamily = OutfitFont,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.5.sp,
-                                color = p.textSecondary,
-                                modifier = Modifier.padding(12.dp)
+                                fontSize = 13.sp,
+                                lineHeight = 19.5.sp,
+                                color = p.textPrimary,
+                                modifier = Modifier.padding(13.dp)
                             )
                         }
                     }
@@ -445,12 +493,15 @@ fun MessageBubble(
             }
         }
 
-        // Collapsible RAG Sources card
+        // Collapsible RAG Sources card (high contrast in both Light & Dark)
         if (message.ragSources.isNotEmpty()) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (showSources) p.surface else p.surfaceElevated.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, if (showSources) p.accentSecondary.copy(alpha = 0.35f) else p.borderSubtle),
+                color = p.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (showSources) p.accentSecondary.copy(alpha = 0.55f) else p.border
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -458,29 +509,44 @@ fun MessageBubble(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { showSources = !showSources }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoStories,
-                            contentDescription = null,
-                            tint = p.accentSecondary,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = p.accentSecondarySoft,
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoStories,
+                                    contentDescription = null,
+                                    tint = p.accentSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = "${message.ragSources.size} RAG sources",
                             fontFamily = OutfitFont,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = p.textPrimary,
                             modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (showSources) "Hide" else "View",
+                            fontFamily = OutfitFont,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = p.textSecondary
                         )
                         Icon(
                             imageVector = if (showSources) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
-                            tint = p.textMuted,
-                            modifier = Modifier.size(16.dp)
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     AnimatedVisibility(
@@ -491,17 +557,22 @@ fun MessageBubble(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .background(p.surfaceElevated)
                         ) {
-                            HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(bottom = 4.dp))
-                            message.ragSources.forEach { src ->
-                                Text(
-                                    text = "• ${src.replace("`", "")}",
-                                    fontFamily = JetBrainsMono,
-                                    fontSize = 11.sp,
-                                    color = p.textSecondary
-                                )
+                            HorizontalDivider(color = p.border)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                message.ragSources.forEach { src ->
+                                    Text(
+                                        text = "• ${src.replace("`", "")}",
+                                        fontFamily = JetBrainsMono,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.5.sp,
+                                        color = p.textPrimary
+                                    )
+                                }
                             }
                         }
                     }
@@ -645,7 +716,9 @@ fun WaitingReplyBubble(
                         .clip(CircleShape),
                     color = p.accent,
                     trackColor = p.surfaceElevated,
-                    strokeCap = StrokeCap.Round
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {}
                 )
             } else {
                 LinearProgressIndicator(
@@ -655,7 +728,8 @@ fun WaitingReplyBubble(
                         .clip(CircleShape),
                     color = p.accent,
                     trackColor = p.surfaceElevated,
-                    strokeCap = StrokeCap.Round
+                    strokeCap = StrokeCap.Round,
+                    gapSize = 0.dp
                 )
             }
         }
