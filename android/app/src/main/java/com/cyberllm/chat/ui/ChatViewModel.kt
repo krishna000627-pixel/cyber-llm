@@ -10,6 +10,7 @@ import com.cyberllm.chat.data.ChatThread
 import com.cyberllm.chat.data.GitHubApiClient
 import com.cyberllm.chat.data.MessageRole
 import com.cyberllm.chat.data.ModelMode
+import com.cyberllm.chat.data.ReplyParser
 import com.cyberllm.chat.data.RepoInfo
 import com.cyberllm.chat.data.RepoSettings
 import com.cyberllm.chat.data.WorkflowStatus
