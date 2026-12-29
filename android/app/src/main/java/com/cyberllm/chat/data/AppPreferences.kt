@@ -78,6 +78,7 @@ class AppPreferences(context: Context) {
         val clean = settings.copy(
             owner = settings.owner.trim(),
             repo = settings.repo.trim(),
+            secondaryRepo = settings.secondaryRepo.trim(),
             token = settings.token.trim(),
             chatEncryptionKey = settings.chatEncryptionKey.filterNot { it.isWhitespace() },
             modelLabel = settings.modelLabel.trim().ifBlank { settings.modeEnum.displayName }
@@ -97,6 +98,15 @@ class AppPreferences(context: Context) {
                 .remove(KEY_MODEL)
                 .apply()
         }
+    }
+
+    fun loadLastThreadKey(): String? = prefs.getString(KEY_LAST_THREAD_KEY, null)
+
+    fun saveLastThreadKey(key: String?) {
+        prefs.edit().apply {
+            if (!key.isNullOrBlank()) putString(KEY_LAST_THREAD_KEY, key)
+            else remove(KEY_LAST_THREAD_KEY)
+        }.apply()
     }
 
     fun loadLastIssueNumber(): Int? {
@@ -133,17 +143,26 @@ class AppPreferences(context: Context) {
         writeEncryptedFile(File(cacheDir, "threads.json"), json.encodeToString(threads))
     }
 
-    fun loadCachedMessages(issueNumber: Int): List<ChatMessage> {
-        val raw = readEncryptedFile(File(cacheDir, "messages_$issueNumber.json")) ?: return emptyList()
+    private fun cacheFileName(issueNumber: Int, repoName: String = ""): String {
+        val safeRepo = repoName.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return if (safeRepo.isNotEmpty()) "messages_${safeRepo}_$issueNumber.json"
+        else "messages_$issueNumber.json"
+    }
+
+    fun loadCachedMessages(issueNumber: Int, repoName: String = ""): List<ChatMessage> {
+        val scoped = File(cacheDir, cacheFileName(issueNumber, repoName))
+        val target = if (scoped.isFile) scoped else File(cacheDir, "messages_$issueNumber.json")
+        val raw = readEncryptedFile(target) ?: return emptyList()
         return runCatching { json.decodeFromString<List<ChatMessage>>(raw) }
             .getOrDefault(emptyList())
     }
 
-    fun saveCachedMessages(issueNumber: Int, messages: List<ChatMessage>) {
-        writeEncryptedFile(File(cacheDir, "messages_$issueNumber.json"), json.encodeToString(messages))
+    fun saveCachedMessages(issueNumber: Int, messages: List<ChatMessage>, repoName: String = "") {
+        writeEncryptedFile(File(cacheDir, cacheFileName(issueNumber, repoName)), json.encodeToString(messages))
     }
 
-    fun deleteCachedMessages(issueNumber: Int) {
+    fun deleteCachedMessages(issueNumber: Int, repoName: String = "") {
+        runCatching { File(cacheDir, cacheFileName(issueNumber, repoName)).delete() }
         runCatching { File(cacheDir, "messages_$issueNumber.json").delete() }
     }
 
@@ -160,6 +179,7 @@ class AppPreferences(context: Context) {
         const val KEY_TOKEN = "github_pat"
         const val KEY_MODEL = "model_label"
         const val KEY_LAST_ISSUE = "last_issue_number"
+        const val KEY_LAST_THREAD_KEY = "last_thread_key"
         const val KEY_ACTIVE_WAIT = "active_wait_state"
     }
 }

@@ -19,11 +19,13 @@ enum class MessageRole {
 
 enum class ModelMode(val id: String, val shortLabel: String, val displayName: String) {
     DEEP("deep", "14B", "qwen2.5-coder:14b"),
-    FAST("fast", "3B", "qwen2.5:3b");
+    SEC("sec", "8B", "foundation-sec-8b-reasoning");
 
     companion object {
-        fun fromId(id: String?): ModelMode =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEEP
+        fun fromId(id: String?): ModelMode = when {
+            id.equals("sec", ignoreCase = true) || id.equals("fast", ignoreCase = true) -> SEC
+            else -> DEEP
+        }
     }
 }
 
@@ -56,6 +58,7 @@ data class RepoSettings(
     // GitHub Bridge
     val owner: String = "",
     val repo: String = "",
+    val secondaryRepo: String = DEFAULT_SECONDARY_REPO,
     val token: String = "",
     // Encryption (E2EE on GitHub + Android Keystore locally)
     val encryptGitHubChats: Boolean = true,
@@ -94,6 +97,19 @@ data class RepoSettings(
     val modeEnum: ModelMode
         get() = ModelMode.fromId(defaultMode)
 
+    val hasSecondaryRepo: Boolean
+        get() = secondaryRepo.isNotBlank() && !secondaryRepo.equals(repo, ignoreCase = true)
+
+    fun repoNameForMode(mode: ModelMode): String =
+        if (mode == ModelMode.SEC && hasSecondaryRepo) secondaryRepo.trim() else repo.trim()
+
+    fun forRepo(repoName: String): RepoSettings {
+        val target = repoName.trim().ifBlank { repo.trim() }
+        return if (target == repo) this else copy(repo = target)
+    }
+
+    fun forMode(mode: ModelMode): RepoSettings = forRepo(repoNameForMode(mode))
+
     val themeEnum: AppThemeId
         get() = AppThemeId.fromId(themeId)
 
@@ -101,6 +117,7 @@ data class RepoSettings(
         get() = DarkModeOption.fromId(darkModeOption)
 
     companion object {
+        const val DEFAULT_SECONDARY_REPO = "cyber-llm-sec"
         const val DEFAULT_SYSTEM_PROMPT =
             "You are cyber-llm, a cybersecurity assistant focused strictly on defensive security, auditing, incident response, and secure engineering.\n\n" +
                 "Guidelines:\n" +
@@ -123,8 +140,11 @@ data class ChatThread(
     val updatedAt: String,
     val commentsCount: Int,
     val htmlUrl: String,
-    val isEncrypted: Boolean = false
-)
+    val isEncrypted: Boolean = false,
+    val repoName: String = ""
+) {
+    val uniqueKey: String get() = "${repoName.ifBlank { "primary" }}#$number"
+}
 
 @Serializable
 data class ChatMessage(
@@ -180,7 +200,8 @@ data class ActiveWaitState(
     val startedAtMs: Long,
     val expectedReplies: Int,
     val modeId: String = "deep",
-    val lastRunId: Long = 0L
+    val lastRunId: Long = 0L,
+    val repoName: String = ""
 )
 
 data class RepoInfo(
@@ -377,7 +398,7 @@ object ReplyParser {
         val roundedTemp = "%.2f".format(Locale.US, settings.temperature).toDouble()
         val roundedPenalty = "%.2f".format(Locale.US, settings.repeatPenalty.coerceIn(1.0f, 1.5f)).toDouble()
         val optsObj = buildJsonObject {
-            put("mode", mode.id)
+            put("mode", "deep")
             put("use_rag", settings.useRag)
             put("top_k", settings.ragTopK.coerceIn(1, 10))
             put("history_turns", if (settings.useHistory) settings.maxHistoryTurns.coerceIn(0, 12) else 0)
@@ -409,8 +430,7 @@ object ReplyParser {
             return "/cyber\n${ChatCrypto.ENC_MARKER}\n$payload"
         }
 
-        val prefix = if (mode == ModelMode.FAST) "/cyber-fast" else "/cyber"
-        return "$prefix <!-- cyber-opts: $optsObj -->\n$clean"
+        return "/cyber <!-- cyber-opts: $optsObj -->\n$clean"
     }
 
     fun formatDuration(seconds: Int): String {

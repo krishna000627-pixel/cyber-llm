@@ -225,7 +225,9 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.accentSecondary,
             iconBg = p.accentSecondarySoft,
             title = "GitHub Bridge",
-            subtitle = if (s.isConfigured) "${s.owner}/${s.repo}" else "Not connected — tap to set up",
+            subtitle = if (s.isConfigured) {
+                if (s.hasSecondaryRepo) "${s.repo} + ${s.secondaryRepo}" else "${s.owner}/${s.repo}"
+            } else "Not connected — tap to set up",
             onClick = { viewModel.navigateSettings(SettingsPage.GITHUB) }
         )
         HorizontalDivider(color = p.borderSubtle, modifier = Modifier.padding(start = 58.dp))
@@ -271,7 +273,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.6.1 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.7.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -565,11 +567,12 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
     val p = CyberTheme.palette
     var owner by remember(state.settings.owner) { mutableStateOf(state.settings.owner) }
     var repo by remember(state.settings.repo) { mutableStateOf(state.settings.repo) }
+    var secondaryRepo by remember(state.settings.secondaryRepo) { mutableStateOf(state.settings.secondaryRepo) }
     var token by remember(state.settings.token) { mutableStateOf(state.settings.token) }
     var showToken by remember { mutableStateOf(false) }
 
     Text(
-        "Token stays strictly on this device (cloud backup and device transfer are disabled).",
+        "Use one fine-grained PAT with access to both repos so each model gets its own 10 GB GitHub Actions cache.",
         style = MaterialTheme.typography.bodySmall,
         color = p.textSecondary
     )
@@ -585,7 +588,16 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
     OutlinedTextField(
         value = repo,
         onValueChange = { repo = it },
-        label = { Text("Repository name") },
+        label = { Text("Primary repo (14B Coder)") },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = themedTextFieldColors(),
+        modifier = Modifier.fillMaxWidth()
+    )
+    OutlinedTextField(
+        value = secondaryRepo,
+        onValueChange = { secondaryRepo = it },
+        label = { Text("Secondary repo (8B Sec)") },
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
         colors = themedTextFieldColors(),
@@ -635,7 +647,7 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
     Button(
         onClick = {
             viewModel.saveAndTestSettings(
-                state.settings.copy(owner = owner, repo = repo, token = token)
+                state.settings.copy(owner = owner, repo = repo, secondaryRepo = secondaryRepo, token = token)
             )
         },
         enabled = !state.isTestingConnection && owner.isNotBlank() && repo.isNotBlank() && token.isNotBlank(),
@@ -646,7 +658,11 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
         if (state.isTestingConnection) {
             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = p.onAccent)
         } else {
-            Text("Save & Test Connection", fontFamily = OutfitFont, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (secondaryRepo.isNotBlank()) "Save & Test Both Repos" else "Save & Test Connection",
+                fontFamily = OutfitFont,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
@@ -941,7 +957,7 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
         }
     }
     Text(
-        text = "Deep = qwen2.5-coder:14b (sole cached model ~9 GB, best for cyber & code audits)\nFast = qwen2.5:3b (optional uncached fallback)",
+        text = "14B Coder = qwen2.5-coder:14b (repo 1, ~8.4 GB cached)\n8B Sec = Foundation-Sec-8B-Reasoning (repo 2, ~4.6 GB cached)",
         style = MaterialTheme.typography.bodySmall,
         color = p.textSecondary
     )
@@ -999,7 +1015,8 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
                 viewModel.triggerWorkflow(
                     "cache-model.yml",
                     "Cache Qwen2.5-Coder 14B",
-                    mapOf("model" to "qwen2.5-coder:14b")
+                    mapOf("model" to "qwen2.5-coder:14b"),
+                    useSecondaryRepo = false
                 )
             },
             enabled = !state.isDispatchingWorkflow && s.isConfigured,
@@ -1008,12 +1025,17 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
         ) { Text("Cache 14B") }
         OutlinedButton(
             onClick = {
-                viewModel.triggerWorkflow("rag-index.yml", "RAG Index", mapOf("backend" to "tfidf"))
+                viewModel.triggerWorkflow(
+                    "cache-model.yml",
+                    "Cache Foundation-Sec-8B",
+                    mapOf("model" to "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"),
+                    useSecondaryRepo = true
+                )
             },
-            enabled = !state.isDispatchingWorkflow && s.isConfigured,
+            enabled = !state.isDispatchingWorkflow && s.isConfigured && s.hasSecondaryRepo,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
-        ) { Text("Rebuild RAG") }
+        ) { Text("Cache 8B") }
     }
     if (state.dispatchMessage != null) {
         Text(state.dispatchMessage, style = MaterialTheme.typography.bodySmall, color = p.accentSecondary)
@@ -1083,7 +1105,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.6.1 • build 9",
+                    "v0.7.0 • build 10",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

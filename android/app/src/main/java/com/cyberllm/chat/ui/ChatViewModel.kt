@@ -5,18 +5,20 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cyberllm.chat.data.ActiveWaitState
 import com.cyberllm.chat.data.AppPreferences
+import com.cyberllm.chat.data.AppThemeId
 import com.cyberllm.chat.data.ChatCrypto
 import com.cyberllm.chat.data.ChatMessage
 import com.cyberllm.chat.data.ChatThread
+import com.cyberllm.chat.data.DarkModeOption
 import com.cyberllm.chat.data.GitHubApiClient
 import com.cyberllm.chat.data.MessageRole
 import com.cyberllm.chat.data.ModelMode
 import com.cyberllm.chat.data.ReplyParser
-import com.cyberllm.chat.data.RepoInfo
 import com.cyberllm.chat.data.RepoSettings
 import com.cyberllm.chat.data.WorkflowStatus
 import com.cyberllm.chat.util.NotificationHelper
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,7 @@ data class ChatUiState(
     val isSending: Boolean = false,
     val isAwaitingReply: Boolean = false,
     val waitStartedAtMs: Long = 0L,
+    val activeRunId: Long = 0L,
     val pollElapsedSeconds: Int = 0,
     val workflowStatus: WorkflowStatus? = null,
     val isCancellingRun: Boolean = false,
@@ -53,7 +56,7 @@ data class ChatUiState(
     val showSettings: Boolean = false,
     val settingsPage: SettingsPage = SettingsPage.HOME,
     val settingsBackStack: List<SettingsPage> = emptyList(),
-    val threadHistory: List<Int> = emptyList(),
+    val threadHistory: List<String> = emptyList(),
     val isTestingConnection: Boolean = false,
     val connectionMessage: String? = null,
     val connectionOk: Boolean? = null,
@@ -74,39 +77,117 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pollJob: Job? = null
     private var timerJob: Job? = null
+    private var resumeJob: Job? = null
+    private var hasHandledInitialInit = false
     private var cachedPromptSha: String? = null
 
     init {
         val saved = prefs.loadSettings()
         val cachedThreads = prefs.loadCachedThreads()
+        val lastKey = prefs.loadLastThreadKey()
         val lastIssue = prefs.loadLastIssueNumber()
-        val lastThread = cachedThreads.firstOrNull { it.number == lastIssue }
-        val cachedMsgs = if (lastThread != null) prefs.loadCachedMessages(lastThread.number) else emptyList()
+        val lastThread = when {
+            !lastKey.isNullOrBlank() -> cachedThreads.firstOrNull { it.uniqueKey == lastKey }
+            lastIssue != null -> cachedThreads.firstOrNull { it.number == lastIssue }
+            else -> null
+        }
+        val cachedMsgs = if (lastThread != null) {
+            prefs.loadCachedMessages(lastThread.number, lastThread.repoName)
+        } else emptyList()
         val savedWait = prefs.loadActiveWait()
 
         _uiState.value = ChatUiState(
             settings = saved,
-            activeMode = saved.modeEnum,
+            activeMode = if (lastThread != null && lastThread.repoName.equals(saved.secondaryRepo, true)) {
+                ModelMode.SEC
+            } else saved.modeEnum,
             threads = cachedThreads,
             activeThread = lastThread,
-            messages = cachedMsgs
+            messages = cachedMsgs,
+            activeRunId = savedWait?.lastRunId ?: 0L
         )
 
         if (saved.isConfigured) {
             if (savedWait != null) {
-                val matching = cachedThreads.firstOrNull { it.number == savedWait.issueNumber }
+                val matching = cachedThreads.firstOrNull {
+                    it.number == savedWait.issueNumber &&
+                        (savedWait.repoName.isBlank() || it.repoName.equals(savedWait.repoName, true) || it.repoName.isBlank())
+                }
                 if (matching != null && _uiState.value.activeThread == null) {
                     _uiState.update {
                         it.copy(
                             activeThread = matching,
-                            messages = prefs.loadCachedMessages(matching.number)
+                            activeMode = ModelMode.fromId(savedWait.modeId),
+                            messages = prefs.loadCachedMessages(matching.number, matching.repoName)
                         )
                     }
                 }
                 resumeWaiting(savedWait)
             }
-            refreshThreads(openLastIssue = lastThread == null && savedWait == null, silent = cachedThreads.isNotEmpty())
         }
+        hasHandledInitialInit = true
+    }
+
+    /** Called on EVERY app open / resume — waits 100ms, reloads PAT/settings, recovers cached Action runId, refreshes chats. */
+    fun onAppResumed() {
+        if (!hasHandledInitialInit) return
+        resumeJob?.cancel()
+        resumeJob = viewModelScope.launch {
+            delay(100L)
+            val fresh = prefs.loadSettings()
+            val savedWait = prefs.loadActiveWait()
+            _uiState.update {
+                it.copy(
+                    settings = fresh,
+                    activeRunId = if (savedWait != null && savedWait.lastRunId > 0L) savedWait.lastRunId else it.activeRunId
+                )
+            }
+            if (!fresh.isConfigured) return@launch
+
+            if (savedWait != null) {
+                val targetSettings = fresh.forRepo(savedWait.repoName.ifBlank { fresh.repoNameForMode(ModelMode.fromId(savedWait.modeId)) })
+                val runStatus = if (savedWait.lastRunId > 0L) {
+                    api.getWorkflowRunById(targetSettings, savedWait.lastRunId, includeSteps = true)
+                } else {
+                    api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                }
+                if (runStatus != null) {
+                    _uiState.update { it.copy(workflowStatus = runStatus, activeRunId = runStatus.runId) }
+                    if (runStatus.runId > 0L && runStatus.runId != savedWait.lastRunId) {
+                        prefs.saveActiveWait(savedWait.copy(lastRunId = runStatus.runId))
+                    }
+                }
+                if (!_uiState.value.isAwaitingReply) {
+                    resumeWaiting(savedWait.copy(lastRunId = runStatus?.runId ?: savedWait.lastRunId))
+                }
+                // Check immediately if the reply arrived while the app was closed
+                val msgs = runCatching { api.getThreadMessages(targetSettings, savedWait.issueNumber) }.getOrNull()
+                if (msgs != null) {
+                    prefs.saveCachedMessages(savedWait.issueNumber, msgs, targetSettings.repo)
+                    if (_uiState.value.activeThread?.number == savedWait.issueNumber) {
+                        _uiState.update { it.copy(messages = msgs) }
+                    }
+                    if (msgs.count { it.role == MessageRole.ASSISTANT } > savedWait.expectedReplies) {
+                        stopPolling()
+                    }
+                }
+            } else {
+                val active = _uiState.value.activeThread
+                if (active != null) {
+                    loadMessages(active.number, active.repoName, showLoader = false)
+                }
+            }
+            refreshThreads(openLastIssue = _uiState.value.activeThread == null && savedWait == null, silent = true)
+        }
+    }
+
+    private fun targetSettingsForThread(thread: ChatThread): RepoSettings =
+        _uiState.value.settings.forRepo(thread.repoName.ifBlank { _uiState.value.settings.repo })
+
+    private fun activeRepoSettings(): RepoSettings {
+        val active = _uiState.value.activeThread
+        return if (active != null) targetSettingsForThread(active)
+        else _uiState.value.settings.forMode(_uiState.value.activeMode)
     }
 
     fun openSettings(page: SettingsPage = SettingsPage.HOME) {
@@ -163,29 +244,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goBackFromChat(): Boolean {
         val state = _uiState.value
-        val currentNum = state.activeThread?.number
+        val currentKey = state.activeThread?.uniqueKey
         val prevHistory = state.threadHistory.toMutableList()
         while (prevHistory.isNotEmpty()) {
-            val candidateNum = prevHistory.removeAt(prevHistory.lastIndex)
-            if (candidateNum == currentNum) continue
-            val thread = state.threads.firstOrNull { it.number == candidateNum }
+            val candidateKey = prevHistory.removeAt(prevHistory.lastIndex)
+            if (candidateKey == currentKey) continue
+            val thread = state.threads.firstOrNull { it.uniqueKey == candidateKey }
             if (thread != null) {
+                prefs.saveLastThreadKey(thread.uniqueKey)
                 prefs.saveLastIssueNumber(thread.number)
-                val cached = prefs.loadCachedMessages(thread.number)
+                val cached = prefs.loadCachedMessages(thread.number, thread.repoName)
                 _uiState.update {
                     it.copy(
                         activeThread = thread,
+                        activeMode = if (thread.repoName.equals(state.settings.secondaryRepo, true)) ModelMode.SEC else ModelMode.DEEP,
                         threadHistory = prevHistory,
                         messages = cached,
                         isLoadingMessages = cached.isEmpty(),
                         error = null
                     )
                 }
-                loadMessages(thread.number, showLoader = cached.isEmpty())
+                loadMessages(thread.number, thread.repoName, showLoader = cached.isEmpty())
                 return true
             }
         }
         if (state.activeThread != null) {
+            prefs.saveLastThreadKey(null)
             prefs.saveLastIssueNumber(null)
             _uiState.update {
                 it.copy(
@@ -205,9 +289,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val settings = _uiState.value.settings
         if (settings.isConfigured) {
             viewModelScope.launch {
-                val status = api.getLatestWorkflowRun(settings, includeSteps = true)
+                val savedWait = prefs.loadActiveWait()
+                val targetSettings = if (savedWait != null && savedWait.repoName.isNotBlank()) {
+                    settings.forRepo(savedWait.repoName)
+                } else activeRepoSettings()
+                val runId = savedWait?.lastRunId?.takeIf { it > 0L } ?: _uiState.value.activeRunId
+                val status = if (runId > 0L) {
+                    api.getWorkflowRunById(targetSettings, runId, includeSteps = true)
+                        ?: api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                } else {
+                    api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                }
                 if (status != null) {
-                    _uiState.update { it.copy(workflowStatus = status) }
+                    _uiState.update { it.copy(workflowStatus = status, activeRunId = status.runId) }
                 }
             }
         }
@@ -229,28 +323,25 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeMode = mode) }
     }
 
-    fun setTheme(themeId: com.cyberllm.chat.data.AppThemeId) {
-        val current = _uiState.value.settings
-        updateSettings(current.copy(themeId = themeId.id))
+    fun setTheme(themeId: AppThemeId) {
+        updateSettings(_uiState.value.settings.copy(themeId = themeId.id))
     }
 
-    fun setDarkMode(option: com.cyberllm.chat.data.DarkModeOption) {
-        val current = _uiState.value.settings
-        updateSettings(current.copy(darkModeOption = option.id))
+    fun setDarkMode(option: DarkModeOption) {
+        updateSettings(_uiState.value.settings.copy(darkModeOption = option.id))
     }
 
     fun toggleQuickDarkLight(currentlyDark: Boolean) {
-        val next = if (currentlyDark) com.cyberllm.chat.data.DarkModeOption.LIGHT
-        else com.cyberllm.chat.data.DarkModeOption.DARK
-        setDarkMode(next)
+        setDarkMode(if (currentlyDark) DarkModeOption.LIGHT else DarkModeOption.DARK)
     }
 
     fun updateSettings(newSettings: RepoSettings, notice: String? = null) {
         prefs.saveSettings(newSettings)
+        val clean = prefs.loadSettings()
         _uiState.update {
             it.copy(
-                settings = prefs.loadSettings(),
-                activeMode = newSettings.modeEnum,
+                settings = clean,
+                activeMode = clean.modeEnum,
                 statusNotice = notice ?: it.statusNotice
             )
         }
@@ -269,45 +360,53 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            runCatching<RepoInfo> { api.testConnection(clean) }
-                .onSuccess { info ->
-                    val vis = if (info.isPrivate) "private" else "public"
-                    _uiState.update {
-                        it.copy(
-                            isTestingConnection = false,
-                            connectionOk = true,
-                            connectionMessage = "Connected to ${info.fullName} ($vis, ${info.defaultBranch})"
-                        )
-                    }
-                    refreshThreads(openLastIssue = true, silent = true)
+            val primaryRes = runCatching { api.testConnection(clean) }
+            val secRes = if (clean.hasSecondaryRepo) {
+                runCatching { api.testConnection(clean.forRepo(clean.secondaryRepo)) }
+            } else null
+
+            val okPrimary = primaryRes.isSuccess
+            val msg = buildString {
+                primaryRes.onSuccess { info ->
+                    append("14B Coder: ${info.fullName} ✓")
+                }.onFailure { exc ->
+                    append("14B Coder failed: ${exc.message}")
                 }
-                .onFailure { exc ->
-                    _uiState.update {
-                        it.copy(
-                            isTestingConnection = false,
-                            connectionOk = false,
-                            connectionMessage = exc.message ?: "Connection failed."
-                        )
+                if (secRes != null) {
+                    append('\n')
+                    secRes.onSuccess { info ->
+                        append("8B Sec: ${info.fullName} ✓")
+                    }.onFailure { exc ->
+                        append("8B Sec failed: ${exc.message}")
                     }
                 }
+            }
+            _uiState.update {
+                it.copy(
+                    isTestingConnection = false,
+                    connectionOk = okPrimary && (secRes == null || secRes.isSuccess),
+                    connectionMessage = msg
+                )
+            }
+            if (okPrimary) refreshThreads(openLastIssue = true, silent = true)
         }
     }
 
     fun pullSystemPromptFromRepo() {
-        val settings = _uiState.value.settings
+        val settings = activeRepoSettings()
         if (!settings.isConfigured) return
         _uiState.update { it.copy(isSyncingPrompt = true, promptSyncMessage = null) }
         viewModelScope.launch {
             runCatching { api.getRepoFile(settings, "prompts/system_cyber.txt") }
                 .onSuccess { file ->
                     cachedPromptSha = file.sha
-                    val updated = settings.copy(systemPrompt = file.content.trim())
+                    val updated = _uiState.value.settings.copy(systemPrompt = file.content.trim())
                     prefs.saveSettings(updated)
                     _uiState.update {
                         it.copy(
                             settings = updated,
                             isSyncingPrompt = false,
-                            promptSyncMessage = "Pulled from prompts/system_cyber.txt"
+                            promptSyncMessage = "Pulled from ${settings.repo}/prompts/system_cyber.txt"
                         )
                     }
                 }
@@ -323,7 +422,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pushSystemPromptToRepo(promptText: String) {
-        val settings = _uiState.value.settings
+        val settings = activeRepoSettings()
         if (!settings.isConfigured) return
         _uiState.update { it.copy(isSyncingPrompt = true, promptSyncMessage = null) }
         viewModelScope.launch {
@@ -339,13 +438,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val refreshed = api.getRepoFile(settings, "prompts/system_cyber.txt")
                 cachedPromptSha = refreshed.sha
             }.onSuccess {
-                val updated = settings.copy(systemPrompt = promptText.trim())
+                val updated = _uiState.value.settings.copy(systemPrompt = promptText.trim())
                 prefs.saveSettings(updated)
                 _uiState.update {
                     it.copy(
                         settings = updated,
                         isSyncingPrompt = false,
-                        promptSyncMessage = "Saved to repo prompts/system_cyber.txt"
+                        promptSyncMessage = "Saved to ${settings.repo}/prompts/system_cyber.txt"
                     )
                 }
             }.onFailure { exc ->
@@ -359,17 +458,23 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun triggerWorkflow(workflowFile: String, label: String, inputs: Map<String, String> = emptyMap()) {
-        val settings = _uiState.value.settings
-        if (!settings.isConfigured) return
+    fun triggerWorkflow(
+        workflowFile: String,
+        label: String,
+        inputs: Map<String, String> = emptyMap(),
+        useSecondaryRepo: Boolean = false
+    ) {
+        val base = _uiState.value.settings
+        if (!base.isConfigured) return
+        val target = if (useSecondaryRepo && base.hasSecondaryRepo) base.forRepo(base.secondaryRepo) else base
         _uiState.update { it.copy(isDispatchingWorkflow = true, dispatchMessage = null) }
         viewModelScope.launch {
-            runCatching { api.dispatchWorkflow(settings, workflowFile, inputs = inputs) }
+            runCatching { api.dispatchWorkflow(target, workflowFile, inputs = inputs) }
                 .onSuccess {
                     _uiState.update {
                         it.copy(
                             isDispatchingWorkflow = false,
-                            dispatchMessage = "Triggered $label on GitHub Actions"
+                            dispatchMessage = "Triggered $label on ${target.repo}"
                         )
                     }
                 }
@@ -377,7 +482,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isDispatchingWorkflow = false,
-                            dispatchMessage = "Failed (needs Actions: Read & write): ${exc.message}"
+                            dispatchMessage = "Failed on ${target.repo}: ${exc.message}"
                         )
                     }
                 }
@@ -396,11 +501,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startNewChat() {
+        prefs.saveLastThreadKey(null)
         prefs.saveLastIssueNumber(null)
         _uiState.update { state ->
-            val currentNum = state.activeThread?.number
-            val updatedHistory = if (currentNum != null) {
-                (state.threadHistory.filterNot { it == currentNum } + currentNum).takeLast(12)
+            val currentKey = state.activeThread?.uniqueKey
+            val updatedHistory = if (currentKey != null) {
+                (state.threadHistory.filterNot { it == currentKey } + currentKey).takeLast(12)
             } else state.threadHistory
             state.copy(
                 activeThread = null,
@@ -429,66 +535,87 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!silent) _uiState.update { it.copy(isLoadingThreads = true, error = null) }
         viewModelScope.launch {
-            runCatching { api.listThreads(settings) }
-                .onSuccess { fetched ->
-                    val existingTitles = _uiState.value.threads.associate { it.number to it.title }
-                    val threads = fetched.map { t ->
-                        val fallback = "Encrypted Chat #${t.number}"
-                        val cachedTitle = existingTitles[t.number]
-                        if (t.title == fallback && cachedTitle != null && cachedTitle != fallback) {
-                            t.copy(title = cachedTitle)
-                        } else t
-                    }
-                    prefs.saveCachedThreads(threads)
-                    _uiState.update { it.copy(threads = threads, isLoadingThreads = false) }
-                    if (openLastIssue && _uiState.value.activeThread == null) {
-                        val lastNum = prefs.loadLastIssueNumber()
-                        val match = threads.firstOrNull { it.number == lastNum }
-                        if (match != null) selectThread(match)
-                    }
+            val primaryDeferred = async { runCatching { api.listThreads(settings) } }
+            val secondaryDeferred = if (settings.hasSecondaryRepo) {
+                async { runCatching { api.listThreads(settings.forRepo(settings.secondaryRepo)) } }
+            } else null
+
+            val primaryRes = primaryDeferred.await()
+            val secRes = secondaryDeferred?.await()
+
+            val primaryList = primaryRes.getOrDefault(emptyList())
+            val secList = secRes?.getOrDefault(emptyList()).orEmpty()
+
+            if (primaryRes.isFailure && (secRes == null || secRes.isFailure)) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingThreads = false,
+                        error = primaryRes.exceptionOrNull()?.message ?: "Could not load chat threads."
+                    )
                 }
-                .onFailure { exc ->
-                    _uiState.update {
-                        it.copy(
-                            isLoadingThreads = false,
-                            error = exc.message ?: "Could not load chat threads."
-                        )
-                    }
+                return@launch
+            }
+
+            val existingTitles = _uiState.value.threads.associate { it.uniqueKey to it.title }
+            val merged = (primaryList + secList)
+                .map { t ->
+                    val fallback = "Encrypted Chat #${t.number}"
+                    val cachedTitle = existingTitles[t.uniqueKey]
+                    if (t.title == fallback && cachedTitle != null && cachedTitle != fallback) {
+                        t.copy(title = cachedTitle)
+                    } else t
                 }
+                .sortedByDescending { it.updatedAt }
+
+            prefs.saveCachedThreads(merged)
+            _uiState.update { it.copy(threads = merged, isLoadingThreads = false) }
+            if (openLastIssue && _uiState.value.activeThread == null) {
+                val lastKey = prefs.loadLastThreadKey()
+                val lastNum = prefs.loadLastIssueNumber()
+                val match = merged.firstOrNull { !lastKey.isNullOrBlank() && it.uniqueKey == lastKey }
+                    ?: merged.firstOrNull { it.number == lastNum }
+                if (match != null) selectThread(match)
+            }
         }
     }
 
     fun selectThread(thread: ChatThread) {
+        prefs.saveLastThreadKey(thread.uniqueKey)
         prefs.saveLastIssueNumber(thread.number)
-        val cached = prefs.loadCachedMessages(thread.number)
+        val cached = prefs.loadCachedMessages(thread.number, thread.repoName)
         _uiState.update { state ->
-            val currentNum = state.activeThread?.number
-            val updatedHistory = if (currentNum != null && currentNum != thread.number) {
-                (state.threadHistory.filterNot { it == currentNum } + currentNum).takeLast(12)
+            val currentKey = state.activeThread?.uniqueKey
+            val updatedHistory = if (currentKey != null && currentKey != thread.uniqueKey) {
+                (state.threadHistory.filterNot { it == currentKey } + currentKey).takeLast(12)
             } else state.threadHistory
+            val resolvedMode = if (thread.repoName.equals(state.settings.secondaryRepo, true)) {
+                ModelMode.SEC
+            } else ModelMode.DEEP
             state.copy(
                 activeThread = thread,
+                activeMode = resolvedMode,
                 threadHistory = updatedHistory,
                 messages = cached,
                 isLoadingMessages = cached.isEmpty(),
                 error = null
             )
         }
-        loadMessages(thread.number, showLoader = cached.isEmpty())
+        loadMessages(thread.number, thread.repoName, showLoader = cached.isEmpty())
     }
 
     fun closeThread(thread: ChatThread) {
-        val settings = _uiState.value.settings
-        if (!settings.isConfigured) return
+        val target = targetSettingsForThread(thread)
+        if (!target.isConfigured) return
         viewModelScope.launch {
-            runCatching { api.closeThread(settings, thread.number) }
+            runCatching { api.closeThread(target, thread.number) }
                 .onSuccess {
-                    val remaining = _uiState.value.threads.filterNot { it.number == thread.number }
+                    val remaining = _uiState.value.threads.filterNot { it.uniqueKey == thread.uniqueKey }
                     prefs.saveCachedThreads(remaining)
-                    prefs.deleteCachedMessages(thread.number)
-                    val wasActive = _uiState.value.activeThread?.number == thread.number
+                    prefs.deleteCachedMessages(thread.number, thread.repoName)
+                    val wasActive = _uiState.value.activeThread?.uniqueKey == thread.uniqueKey
                     if (wasActive) {
                         stopPolling()
+                        prefs.saveLastThreadKey(null)
                         prefs.saveLastIssueNumber(null)
                     }
                     _uiState.update {
@@ -512,11 +639,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             refreshThreads()
             return
         }
-        loadMessages(active.number, showLoader = false)
+        loadMessages(active.number, active.repoName, showLoader = false)
     }
 
-    private fun loadMessages(issueNumber: Int, showLoader: Boolean) {
-        val settings = _uiState.value.settings
+    private fun loadMessages(issueNumber: Int, repoName: String, showLoader: Boolean) {
+        val settings = _uiState.value.settings.forRepo(repoName)
         if (!settings.isConfigured) return
         if (showLoader) {
             _uiState.update { it.copy(isLoadingMessages = true, error = null) }
@@ -524,13 +651,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { api.getThreadMessages(settings, issueNumber) }
                 .onSuccess { msgs ->
-                    prefs.saveCachedMessages(issueNumber, msgs)
+                    prefs.saveCachedMessages(issueNumber, msgs, settings.repo)
                     val anyEnc = msgs.any { it.isEncrypted }
-                    val status = api.getLatestWorkflowRun(settings, includeSteps = true)
+                    val savedWait = prefs.loadActiveWait()
+                    val status = if (savedWait != null && savedWait.lastRunId > 0L && savedWait.issueNumber == issueNumber) {
+                        api.getWorkflowRunById(settings, savedWait.lastRunId, includeSteps = true)
+                            ?: api.getLatestWorkflowRun(settings, includeSteps = true)
+                    } else {
+                        api.getLatestWorkflowRun(settings, includeSteps = true)
+                    }
                     _uiState.update { state ->
                         val updatedThreads = if (anyEnc) {
                             state.threads.map { t ->
-                                if (t.number == issueNumber && !t.isEncrypted) t.copy(isEncrypted = true) else t
+                                if (t.number == issueNumber && (t.repoName.equals(settings.repo, true) || t.repoName.isBlank()) && !t.isEncrypted) {
+                                    t.copy(isEncrypted = true)
+                                } else t
                             }
                         } else state.threads
                         if (anyEnc && updatedThreads != state.threads) {
@@ -544,6 +679,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             activeThread = updatedActive,
                             messages = msgs,
                             workflowStatus = status ?: state.workflowStatus,
+                            activeRunId = status?.runId ?: state.activeRunId,
                             isLoadingMessages = false
                         )
                     }
@@ -568,12 +704,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun sendPrompt(rawPrompt: String) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
-        val settings = _uiState.value.settings
-        if (!settings.isConfigured) {
+        val baseSettings = _uiState.value.settings
+        if (!baseSettings.isConfigured) {
             _uiState.update { it.copy(showSettings = true, settingsPage = SettingsPage.GITHUB) }
             return
         }
-        if (settings.encryptGitHubChats && !settings.hasValidEncryptionKey) {
+        if (baseSettings.encryptGitHubChats && !baseSettings.hasValidEncryptionKey) {
             _uiState.update {
                 it.copy(
                     error = "Encryption key required — open Settings → Security & Encryption to set your key.",
@@ -585,24 +721,30 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val currentThread = _uiState.value.activeThread
-        val mode = _uiState.value.activeMode
+        val mode = if (currentThread != null && currentThread.repoName.equals(baseSettings.secondaryRepo, true)) {
+            ModelMode.SEC
+        } else _uiState.value.activeMode
+        val targetSettings = if (currentThread != null) targetSettingsForThread(currentThread)
+        else baseSettings.forMode(mode)
+
         val knownReplies = _uiState.value.messages.count { it.role == MessageRole.ASSISTANT }
         _uiState.update { it.copy(isSending = true, error = null) }
 
         viewModelScope.launch {
             runCatching {
                 if (currentThread == null) {
-                    val created = api.createThread(settings, prompt, mode)
-                    val msgs = api.getThreadMessages(settings, created.number)
+                    val created = api.createThread(targetSettings, prompt, mode)
+                    val msgs = api.getThreadMessages(targetSettings, created.number)
                     Pair(created, msgs)
                 } else {
-                    val sent = api.sendMessage(settings, currentThread.number, prompt, mode)
+                    val sent = api.sendMessage(targetSettings, currentThread.number, prompt, mode)
                     Pair(currentThread, _uiState.value.messages + sent)
                 }
             }.onSuccess { (thread, msgs) ->
+                prefs.saveLastThreadKey(thread.uniqueKey)
                 prefs.saveLastIssueNumber(thread.number)
-                prefs.saveCachedMessages(thread.number, msgs)
-                val updatedThreads = if (_uiState.value.threads.any { it.number == thread.number }) {
+                prefs.saveCachedMessages(thread.number, msgs, targetSettings.repo)
+                val updatedThreads = if (_uiState.value.threads.any { it.uniqueKey == thread.uniqueKey }) {
                     _uiState.value.threads
                 } else {
                     listOf(thread) + _uiState.value.threads
@@ -611,16 +753,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         activeThread = thread,
+                        activeMode = mode,
                         threads = updatedThreads,
                         messages = msgs,
-                        isSending = false
+                        isSending = false,
+                        activeRunId = 0L
                     )
                 }
                 val waitState = ActiveWaitState(
                     issueNumber = thread.number,
                     startedAtMs = System.currentTimeMillis(),
                     expectedReplies = if (currentThread == null) 0 else knownReplies,
-                    modeId = mode.id
+                    modeId = mode.id,
+                    lastRunId = 0L,
+                    repoName = targetSettings.repo
                 )
                 prefs.saveActiveWait(waitState)
                 resumeWaiting(waitState)
@@ -636,8 +782,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cancelActiveRun() {
-        val settings = _uiState.value.settings
-        val runId = _uiState.value.workflowStatus?.runId ?: 0L
+        val savedWait = prefs.loadActiveWait()
+        val settings = if (savedWait != null && savedWait.repoName.isNotBlank()) {
+            _uiState.value.settings.forRepo(savedWait.repoName)
+        } else activeRepoSettings()
+        val runId = savedWait?.lastRunId?.takeIf { it > 0L }
+            ?: _uiState.value.workflowStatus?.runId ?: 0L
         if (runId <= 0L) {
             stopPolling()
             return
@@ -650,7 +800,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isCancellingRun = false,
                             showPhaseSheet = false,
-                            statusNotice = "Cancelled GitHub Actions run"
+                            statusNotice = "Cancelled GitHub Actions run #$runId"
                         )
                     }
                     stopPolling()
@@ -685,17 +835,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         pollJob?.cancel()
         timerJob?.cancel()
 
+        var trackedRunId = waitState.lastRunId
         val initialElapsed = ((System.currentTimeMillis() - waitState.startedAtMs) / 1000L).toInt()
             .coerceAtLeast(0)
         _uiState.update {
             it.copy(
                 isAwaitingReply = true,
                 waitStartedAtMs = waitState.startedAtMs,
+                activeRunId = trackedRunId,
                 pollElapsedSeconds = initialElapsed
             )
         }
 
-        // Smooth 1-second local stopwatch synced to persisted startedAtMs
         timerJob = viewModelScope.launch {
             while (true) {
                 val elapsed = ((System.currentTimeMillis() - waitState.startedAtMs) / 1000L).toInt()
@@ -706,28 +857,40 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         pollJob = viewModelScope.launch {
-            val settings = _uiState.value.settings
-            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 1800) * 1000L
-            val pollDelayMs = settings.pollIntervalSeconds.coerceIn(6, 30) * 1000L
+            val base = _uiState.value.settings
+            val targetRepo = waitState.repoName.ifBlank { base.repoNameForMode(ModelMode.fromId(waitState.modeId)) }
+            val settings = base.forRepo(targetRepo)
+            val maxWaitMs = base.waitTimeoutSeconds.coerceIn(120, 1800) * 1000L
+            val pollDelayMs = base.pollIntervalSeconds.coerceIn(6, 30) * 1000L
 
             while (System.currentTimeMillis() - waitState.startedAtMs < maxWaitMs) {
-                val status = api.getLatestWorkflowRun(settings, includeSteps = true)
-                if (status != null) {
-                    _uiState.update { it.copy(workflowStatus = status) }
+                val status = if (trackedRunId > 0L) {
+                    api.getWorkflowRunById(settings, trackedRunId, includeSteps = true)
+                        ?: api.getLatestWorkflowRun(settings, includeSteps = true)
+                } else {
+                    api.getLatestWorkflowRun(settings, includeSteps = true)
                 }
+                if (status != null) {
+                    if (status.runId > 0L && status.runId != trackedRunId) {
+                        trackedRunId = status.runId
+                        prefs.saveActiveWait(waitState.copy(lastRunId = trackedRunId, repoName = settings.repo))
+                    }
+                    _uiState.update { it.copy(workflowStatus = status, activeRunId = trackedRunId) }
+                }
+
                 val msgs = runCatching {
                     api.getThreadMessages(settings, waitState.issueNumber)
                 }.getOrNull()
 
                 if (msgs != null) {
-                    prefs.saveCachedMessages(waitState.issueNumber, msgs)
+                    prefs.saveCachedMessages(waitState.issueNumber, msgs, settings.repo)
                     val isViewing = _uiState.value.activeThread?.number == waitState.issueNumber
                     if (isViewing) {
                         _uiState.update { it.copy(messages = msgs) }
                     }
                     val replyCount = msgs.count { it.role == MessageRole.ASSISTANT }
                     if (replyCount > waitState.expectedReplies) {
-                        val lastEnc = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.isEncrypted ?: settings.encryptGitHubChats
+                        val lastEnc = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.isEncrypted ?: base.encryptGitHubChats
                         NotificationHelper.notifyReplyReady(
                             getApplication(),
                             waitState.issueNumber,
@@ -745,7 +908,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     stopPolling()
                     _uiState.update {
                         it.copy(
-                            error = "Workflow ended: ${status.conclusion}. Tap status to inspect logs."
+                            error = "Action #${status.runId} ended: ${status.conclusion}. Tap status to inspect logs."
                         )
                     }
                     return@launch
@@ -779,6 +942,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         pollJob?.cancel()
         timerJob?.cancel()
+        resumeJob?.cancel()
         super.onCleared()
     }
 }

@@ -717,8 +717,9 @@ fun WaitingReplyBubble(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    val runSuffix = workflowStatus?.runId?.takeIf { it > 0L }?.let { " • #$it" }.orEmpty()
                     Text(
-                        text = "$modelLabel • tap for live phases • ${pollIntervalSeconds}s poll",
+                        text = "$modelLabel$runSuffix • tap for live phases • ${pollIntervalSeconds}s poll",
                         fontFamily = OutfitFont,
                         fontSize = 11.sp,
                         color = p.textMuted
@@ -796,11 +797,12 @@ fun LivePhaseSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Live runner phases", style = MaterialTheme.typography.titleLarge)
+                    val runTag = workflowStatus?.runId?.takeIf { it > 0L }?.let { "Run #$it • " }.orEmpty()
                     Text(
                         text = if (isAwaiting) {
-                            "${ReplyParser.formatStopwatch(elapsedSeconds)} elapsed • ${workflowStatus?.currentPhaseLabel ?: "Queued"}"
+                            "${runTag}${ReplyParser.formatStopwatch(elapsedSeconds)} • ${workflowStatus?.currentPhaseLabel ?: "Queued"}"
                         } else {
-                            "Last run: ${workflowStatus?.currentPhaseLabel ?: "None"}"
+                            "${runTag}Last run: ${workflowStatus?.currentPhaseLabel ?: "None"}"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isAwaiting) p.warning else p.accent

@@ -129,7 +129,8 @@ class GitHubApiClient {
                 updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 commentsCount = obj["comments"]?.jsonPrimitive?.intOrNull ?: 0,
                 htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                isEncrypted = isEnc
+                isEncrypted = isEnc,
+                repoName = settings.repo.trim()
             )
         }
     }
@@ -155,7 +156,8 @@ class GitHubApiClient {
             updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             commentsCount = 0,
             htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            isEncrypted = settings.encryptGitHubChats
+            isEncrypted = settings.encryptGitHubChats,
+            repoName = settings.repo.trim()
         )
     }
 
@@ -211,6 +213,28 @@ class GitHubApiClient {
         val body = obj["body"]?.jsonPrimitive?.contentOrNull ?: prompt
         val createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
         return ReplyParser.parseMessage(id, body, createdAt, settings.chatEncryptionKey)
+    }
+
+    suspend fun getWorkflowRunById(
+        settings: RepoSettings,
+        runId: Long,
+        includeSteps: Boolean = true
+    ): WorkflowStatus? {
+        if (runId <= 0L) return null
+        return runCatching {
+            val raw = request(settings, "GET", "${repoPath(settings)}/actions/runs/$runId")
+            val obj = json.parseToJsonElement(raw).jsonObject
+            val steps = if (includeSteps) getWorkflowRunSteps(settings, runId) else emptyList()
+            WorkflowStatus(
+                runId = runId,
+                status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "unknown",
+                conclusion = obj["conclusion"]?.jsonPrimitive?.contentOrNull,
+                htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                steps = steps
+            )
+        }.getOrNull()
     }
 
     suspend fun getLatestWorkflowRun(

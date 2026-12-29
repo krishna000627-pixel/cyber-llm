@@ -186,10 +186,12 @@ fun MainScreen(viewModel: ChatViewModel) {
         drawerContent = {
             ThreadsDrawer(
                 threads = state.threads,
-                activeNumber = state.activeThread?.number,
+                activeKey = state.activeThread?.uniqueKey,
+                secondaryRepoName = state.settings.secondaryRepo,
                 isLoading = state.isLoadingThreads,
                 repoLabel = if (state.settings.isConfigured) {
-                    "${state.settings.owner}/${state.settings.repo}"
+                    if (state.settings.hasSecondaryRepo) "${state.settings.owner} • 2 repos"
+                    else "${state.settings.owner}/${state.settings.repo}"
                 } else {
                     "Not connected"
                 },
@@ -267,6 +269,8 @@ fun MainScreen(viewModel: ChatViewModel) {
                     value = draft,
                     onValueChange = { draft = it },
                     activeMode = state.activeMode,
+                    modeLocked = state.activeThread != null,
+                    hasSecondaryRepo = state.settings.hasSecondaryRepo,
                     onSelectMode = { viewModel.setActiveMode(it) },
                     attachedName = attachedName,
                     onClearAttachment = {
@@ -569,7 +573,8 @@ private fun ChatTopBar(
 @Composable
 private fun ThreadsDrawer(
     threads: List<ChatThread>,
-    activeNumber: Int?,
+    activeKey: String?,
+    secondaryRepoName: String,
     isLoading: Boolean,
     repoLabel: String,
     onNewChat: () -> Unit,
@@ -747,8 +752,9 @@ private fun ThreadsDrawer(
                     )
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(filtered, key = { it.number }) { thread ->
-                            val selected = thread.number == activeNumber
+                        items(filtered, key = { it.uniqueKey }) { thread ->
+                            val selected = thread.uniqueKey == activeKey
+                            val isSec = thread.repoName.equals(secondaryRepoName, ignoreCase = true) && secondaryRepoName.isNotBlank()
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selected) p.accentSoft else Color.Transparent,
@@ -788,11 +794,28 @@ private fun ThreadsDrawer(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "#${thread.number} • ${thread.commentsCount} replies",
+                                                text = "#${thread.number} • ${thread.commentsCount}r",
                                                 fontFamily = JetBrainsMono,
                                                 fontSize = 10.sp,
                                                 color = p.textMuted
                                             )
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = if (isSec) p.accentSecondarySoft else p.surfaceElevated,
+                                                border = BorderStroke(
+                                                    0.5.dp,
+                                                    if (isSec) p.accentSecondary.copy(alpha = 0.4f) else p.border
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = if (isSec) "8B" else "14B",
+                                                    fontFamily = JetBrainsMono,
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isSec) p.accentSecondary else p.textSecondary,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
                                             Surface(
                                                 shape = RoundedCornerShape(5.dp),
                                                 color = if (thread.isEncrypted) p.accentSoft else p.warningSoft,
@@ -983,7 +1006,7 @@ private fun EmptyState(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            if (mode == ModelMode.FAST) Icons.Rounded.Bolt else Icons.Rounded.Shield,
+                            if (mode == ModelMode.SEC) Icons.Rounded.Security else Icons.Rounded.Shield,
                             contentDescription = null,
                             tint = p.accent,
                             modifier = Modifier.size(13.dp)
@@ -1097,6 +1120,8 @@ private fun ComposerBar(
     value: String,
     onValueChange: (String) -> Unit,
     activeMode: ModelMode,
+    modeLocked: Boolean,
+    hasSecondaryRepo: Boolean,
     onSelectMode: (ModelMode) -> Unit,
     attachedName: String?,
     onClearAttachment: () -> Unit,
@@ -1231,36 +1256,59 @@ private fun ComposerBar(
                             }
                         }
 
-                        // Focused cached model badge (Fast/Deep switcher remains in Model & Timer)
-                        Surface(
-                            shape = CircleShape,
-                            color = p.accentSoft,
-                            border = BorderStroke(1.dp, p.accent.copy(alpha = 0.3f)),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    val next = if (activeMode == ModelMode.DEEP) ModelMode.FAST else ModelMode.DEEP
-                                    onSelectMode(next)
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        // Dual-repo switcher (locked to thread repo once a conversation is open)
+                        if (modeLocked || !hasSecondaryRepo) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (activeMode == ModelMode.DEEP) p.accentSoft else p.accentSecondarySoft,
+                                border = BorderStroke(
+                                    1.dp,
+                                    (if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary).copy(alpha = 0.35f)
+                                )
                             ) {
-                                Icon(
-                                    imageVector = if (activeMode == ModelMode.DEEP) Icons.Rounded.Shield else Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = if (activeMode == ModelMode.DEEP) "Qwen2.5-Coder 14B" else "Qwen 3B (uncached)",
-                                    fontFamily = JetBrainsMono,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (activeMode == ModelMode.DEEP) Icons.Rounded.Code else Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (activeMode == ModelMode.DEEP) "14B Coder" else "8B Sec",
+                                        fontFamily = JetBrainsMono,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (activeMode == ModelMode.DEEP) p.accent else p.accentSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = p.surfaceElevated,
+                                border = BorderStroke(1.dp, p.borderSubtle)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ModePillSegment(
+                                        label = "14B Coder",
+                                        selected = activeMode == ModelMode.DEEP,
+                                        accent = p.accent,
+                                        onClick = { onSelectMode(ModelMode.DEEP) }
+                                    )
+                                    ModePillSegment(
+                                        label = "8B Sec",
+                                        selected = activeMode == ModelMode.SEC,
+                                        accent = p.accentSecondary,
+                                        onClick = { onSelectMode(ModelMode.SEC) }
+                                    )
+                                }
                             }
                         }
                     }
