@@ -201,6 +201,7 @@ data class ActiveWaitState(
     val expectedReplies: Int,
     val modeId: String = "deep",
     val lastRunId: Long = 0L,
+    val previousRunId: Long = 0L,
     val repoName: String = ""
 )
 

@@ -273,7 +273,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.7.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.7.1 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -1105,7 +1105,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.7.0 • build 10",
+                    "v0.7.1 • build 11",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

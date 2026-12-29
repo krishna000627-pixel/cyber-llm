@@ -237,6 +237,45 @@ class GitHubApiClient {
         }.getOrNull()
     }
 
+    /** Return the newest cyber-query run created for the current prompt (ignoring stale prior runs). */
+    suspend fun findNewWorkflowRun(
+        settings: RepoSettings,
+        startedAtMs: Long,
+        excludeRunId: Long = 0L,
+        includeSteps: Boolean = true
+    ): WorkflowStatus? {
+        return runCatching {
+            val raw = request(
+                settings,
+                "GET",
+                "${repoPath(settings)}/actions/workflows/cyber-query.yml/runs?per_page=5"
+            )
+            val runs = json.parseToJsonElement(raw).jsonObject["workflow_runs"]?.jsonArray
+                ?: return@runCatching null
+            val minAllowedMs = startedAtMs - 15_000L
+            for (el in runs) {
+                val obj = el.jsonObject
+                val runId = obj["id"]?.jsonPrimitive?.longOrNull ?: continue
+                if (excludeRunId > 0L && runId == excludeRunId) continue
+                val createdIso = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val createdMs = runCatching { java.time.Instant.parse(createdIso).toEpochMilli() }.getOrNull()
+                // Reject stale runs created well before this prompt was sent
+                if (createdMs != null && createdMs < minAllowedMs) continue
+                val steps = if (includeSteps) getWorkflowRunSteps(settings, runId) else emptyList()
+                return@runCatching WorkflowStatus(
+                    runId = runId,
+                    status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "queued",
+                    conclusion = obj["conclusion"]?.jsonPrimitive?.contentOrNull,
+                    htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    createdAt = createdIso,
+                    steps = steps
+                )
+            }
+            null
+        }.getOrNull()
+    }
+
     suspend fun getLatestWorkflowRun(
         settings: RepoSettings,
         includeSteps: Boolean = true

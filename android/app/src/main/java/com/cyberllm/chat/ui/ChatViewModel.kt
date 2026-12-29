@@ -149,7 +149,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 val runStatus = if (savedWait.lastRunId > 0L) {
                     api.getWorkflowRunById(targetSettings, savedWait.lastRunId, includeSteps = true)
                 } else {
-                    api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                    api.findNewWorkflowRun(
+                        targetSettings,
+                        startedAtMs = savedWait.startedAtMs,
+                        excludeRunId = savedWait.previousRunId,
+                        includeSteps = true
+                    )
                 }
                 if (runStatus != null) {
                     _uiState.update { it.copy(workflowStatus = runStatus, activeRunId = runStatus.runId) }
@@ -168,6 +173,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update { it.copy(messages = msgs) }
                     }
                     if (msgs.count { it.role == MessageRole.ASSISTANT } > savedWait.expectedReplies) {
+                        _uiState.update { it.copy(error = null) }
                         stopPolling()
                     }
                 }
@@ -294,11 +300,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     settings.forRepo(savedWait.repoName)
                 } else activeRepoSettings()
                 val runId = savedWait?.lastRunId?.takeIf { it > 0L } ?: _uiState.value.activeRunId
-                val status = if (runId > 0L) {
-                    api.getWorkflowRunById(targetSettings, runId, includeSteps = true)
-                        ?: api.getLatestWorkflowRun(targetSettings, includeSteps = true)
-                } else {
-                    api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                val status = when {
+                    savedWait != null && savedWait.lastRunId > 0L ->
+                        api.getWorkflowRunById(targetSettings, savedWait.lastRunId, includeSteps = true)
+                    savedWait != null ->
+                        api.findNewWorkflowRun(targetSettings, savedWait.startedAtMs, savedWait.previousRunId, includeSteps = true)
+                    runId > 0L ->
+                        api.getWorkflowRunById(targetSettings, runId, includeSteps = true)
+                            ?: api.getLatestWorkflowRun(targetSettings, includeSteps = true)
+                    else -> api.getLatestWorkflowRun(targetSettings, includeSteps = true)
                 }
                 if (status != null) {
                     _uiState.update { it.copy(workflowStatus = status, activeRunId = status.runId) }
@@ -680,7 +690,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             messages = msgs,
                             workflowStatus = status ?: state.workflowStatus,
                             activeRunId = status?.runId ?: state.activeRunId,
-                            isLoadingMessages = false
+                            isLoadingMessages = false,
+                            error = if (msgs.any { it.role == MessageRole.ASSISTANT } &&
+                                state.error?.contains("Timed out", ignoreCase = true) == true
+                            ) null else state.error
                         )
                     }
                 }
@@ -728,6 +741,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         else baseSettings.forMode(mode)
 
         val knownReplies = _uiState.value.messages.count { it.role == MessageRole.ASSISTANT }
+        val prevRunId = _uiState.value.workflowStatus?.runId ?: _uiState.value.activeRunId
         _uiState.update { it.copy(isSending = true, error = null) }
 
         viewModelScope.launch {
@@ -757,7 +771,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         threads = updatedThreads,
                         messages = msgs,
                         isSending = false,
-                        activeRunId = 0L
+                        activeRunId = 0L,
+                        workflowStatus = null,
+                        error = null
                     )
                 }
                 val waitState = ActiveWaitState(
@@ -766,6 +782,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     expectedReplies = if (currentThread == null) 0 else knownReplies,
                     modeId = mode.id,
                     lastRunId = 0L,
+                    previousRunId = prevRunId,
                     repoName = targetSettings.repo
                 )
                 prefs.saveActiveWait(waitState)
@@ -866,9 +883,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             while (System.currentTimeMillis() - waitState.startedAtMs < maxWaitMs) {
                 val status = if (trackedRunId > 0L) {
                     api.getWorkflowRunById(settings, trackedRunId, includeSteps = true)
-                        ?: api.getLatestWorkflowRun(settings, includeSteps = true)
                 } else {
-                    api.getLatestWorkflowRun(settings, includeSteps = true)
+                    api.findNewWorkflowRun(
+                        settings,
+                        startedAtMs = waitState.startedAtMs,
+                        excludeRunId = waitState.previousRunId,
+                        includeSteps = true
+                    )
                 }
                 if (status != null) {
                     if (status.runId > 0L && status.runId != trackedRunId) {
@@ -896,6 +917,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                             waitState.issueNumber,
                             lastEnc
                         )
+                        _uiState.update { it.copy(error = null) }
                         stopPolling()
                         return@launch
                     }
