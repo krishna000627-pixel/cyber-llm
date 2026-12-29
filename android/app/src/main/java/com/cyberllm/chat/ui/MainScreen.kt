@@ -192,6 +192,7 @@ fun MainScreen(viewModel: ChatViewModel) {
                             val s = state.settings
                             val pillText = when {
                                 !s.isConfigured -> "Setup required"
+                                s.encryptGitHubChats && !s.hasValidEncryptionKey -> "Encryption key needed"
                                 state.isAwaitingReply -> {
                                     "${ReplyParser.formatStopwatch(state.pollElapsedSeconds)} • ${state.workflowStatus?.currentPhaseLabel ?: "Starting"}"
                                 }
@@ -200,15 +201,17 @@ fun MainScreen(viewModel: ChatViewModel) {
                                     append(state.activeMode.shortLabel)
                                     append(if (s.useHistory) " • ${s.maxHistoryTurns}ctx" else " • 0ctx")
                                     if (s.useRag) append(" • RAG")
+                                    if (s.encryptGitHubChats && s.hasValidEncryptionKey) append(" • E2EE")
                                 }
                             }
                             StatusPill(
                                 label = pillText,
                                 isActive = state.isAwaitingReply,
-                                isError = !s.isConfigured,
+                                isError = !s.isConfigured || (s.encryptGitHubChats && !s.hasValidEncryptionKey),
                                 onClick = {
                                     when {
                                         !s.isConfigured -> viewModel.openSettings(SettingsPage.GITHUB)
+                                        s.encryptGitHubChats && !s.hasValidEncryptionKey -> viewModel.openSettings(SettingsPage.SECURITY)
                                         state.isAwaitingReply -> viewModel.openPhaseSheet()
                                         else -> viewModel.openSettings(SettingsPage.PROMPTS)
                                     }

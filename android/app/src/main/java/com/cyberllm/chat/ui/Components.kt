@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
@@ -160,6 +162,28 @@ fun MessageBubble(
                             color = if (isUser) TextSecondary else AccentEmerald,
                             fontWeight = FontWeight.SemiBold
                         )
+                        if (message.isEncrypted && !message.decryptionError) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "End-to-end encrypted",
+                                tint = AccentEmerald.copy(alpha = 0.75f),
+                                modifier = Modifier.size(11.dp)
+                            )
+                        } else if (message.decryptionError) {
+                            Icon(
+                                imageVector = Icons.Default.LockOpen,
+                                contentDescription = "Decryption error",
+                                tint = DangerRed,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        } else if (settings.encryptGitHubChats) {
+                            Text(
+                                text = "unencrypted",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AccentAmber,
+                                fontSize = 9.sp
+                            )
+                        }
                         if (!isUser && settings.showTimerBadge && message.durationSeconds != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -194,7 +218,14 @@ fun MessageBubble(
                 }
                 Spacer(Modifier.height(5.dp))
 
-                if (!isUser && settings.renderMarkdown) {
+                if (message.decryptionError) {
+                    Text(
+                        text = message.text,
+                        fontSize = if (settings.compactText) 12.5.sp else 13.5.sp,
+                        lineHeight = 19.sp,
+                        color = DangerRed
+                    )
+                } else if (!isUser && settings.renderMarkdown) {
                     MarkdownText(markdown = message.text, compact = settings.compactText)
                 } else {
                     Text(

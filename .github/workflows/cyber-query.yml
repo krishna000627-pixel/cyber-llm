@@ -71,16 +71,24 @@ jobs:
           COMMENT_BODY: ${{ github.event.comment.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
+          CHAT_ENCRYPTION_KEY: ${{ secrets.CHAT_ENCRYPTION_KEY }}
         run: |
+          umask 077
           pip install -q -r requirements.txt
           python3 - <<'PY'
-          import os, pathlib, re
+          import json, os, pathlib, re, sys
           from scripts.config_loader import load_config
+          from scripts.crypto_utils import (
+              EncryptionError,
+              decrypt_message_envelope,
+              is_encrypted_body,
+          )
           from scripts.query_ollama import extract_prompt_options
 
           ollama_cfg = load_config("configs/default.yaml").get("ollama", {})
           deep_model = str(ollama_cfg.get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
           fast_model = str(ollama_cfg.get("fast_model", "qwen2.5:3b"))
+          enc_key = os.environ.get("CHAT_ENCRYPTION_KEY", "").strip()
 
           event = os.environ["EVENT_NAME"]
           if event == "workflow_dispatch":
@@ -102,7 +110,25 @@ jobs:
               issue_num = os.environ.get("ISSUE_NUMBER", "")
               comment_id = os.environ.get("COMMENT_ID", "")
 
-          _, opts = extract_prompt_options(raw_prompt)
+          encrypted_in = is_encrypted_body(raw_prompt)
+          if encrypted_in:
+              if not enc_key:
+                  print("Error: encrypted prompt received, but CHAT_ENCRYPTION_KEY secret is not configured.", file=sys.stderr)
+                  sys.exit(1)
+              try:
+                  _, env = decrypt_message_envelope(raw_prompt, enc_key)
+              except EncryptionError as exc:
+                  print(f"Error: {exc}", file=sys.stderr)
+                  sys.exit(1)
+              clean_prompt = str(env.get("text", "")).strip()
+              opts = env.get("opts") if isinstance(env.get("opts"), dict) else {}
+          else:
+              clean_prompt, opts = extract_prompt_options(raw_prompt)
+
+          if not clean_prompt:
+              print("Error: prompt text is empty after decoding.", file=sys.stderr)
+              sys.exit(1)
+
           if isinstance(opts.get("mode"), str) and opts["mode"].lower() in {"fast", "deep"}:
               mode = opts["mode"].lower()
           if "use_rag" in opts:
@@ -111,9 +137,17 @@ jobs:
           model = fast_model if mode == "fast" else deep_model
           display_label = "qwen2.5:3b" if mode == "fast" else "foundation-sec-8b-reasoning"
           safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", model).strip("-")
+          encrypt_reply = bool(enc_key)
 
-          pathlib.Path("build").mkdir(parents=True, exist_ok=True)
-          pathlib.Path("build/user_prompt.txt").write_text(raw_prompt, encoding="utf-8")
+          build_dir = pathlib.Path("build")
+          build_dir.mkdir(parents=True, exist_ok=True)
+          prompt_path = build_dir / "user_prompt.txt"
+          opts_path = build_dir / "opts.json"
+          prompt_path.write_text(clean_prompt, encoding="utf-8")
+          opts_path.write_text(json.dumps(opts), encoding="utf-8")
+          os.chmod(prompt_path, 0o600)
+          os.chmod(opts_path, 0o600)
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"base_model={model}\n")
               fh.write(f"display_model={display_label}\n")
@@ -122,6 +156,9 @@ jobs:
               fh.write(f"use_rag={str(use_rag).lower()}\n")
               fh.write(f"issue_number={issue_num}\n")
               fh.write(f"comment_id={comment_id}\n")
+              fh.write(f"encrypted_in={str(encrypted_in).lower()}\n")
+              fh.write(f"encrypt_reply={str(encrypt_reply).lower()}\n")
+          print(f"Prepared prompt (encrypted_in={encrypted_in}, encrypt_reply={encrypt_reply}, mode={mode}).")
           PY
 
       - name: Restore Ollama model cache
@@ -137,17 +174,22 @@ jobs:
           REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ steps.meta.outputs.issue_number }}
           CURRENT_COMMENT_ID: ${{ steps.meta.outputs.comment_id }}
+          CHAT_ENCRYPTION_KEY: ${{ secrets.CHAT_ENCRYPTION_KEY }}
         run: |
+          umask 077
           python3 - <<'PY'
           import json, os, pathlib, subprocess
+          from scripts.crypto_utils import EncryptionError
           from scripts.query_ollama import clean_message_for_history
 
           repo = os.environ["REPO"]
           issue_num = os.environ["ISSUE_NUMBER"]
           current_id = os.environ.get("CURRENT_COMMENT_ID", "")
+          enc_key = os.environ.get("CHAT_ENCRYPTION_KEY", "").strip() or None
 
           # Only fetch history when replying to a follow-up comment (not initial issue open)
           history = []
+          skipped = 0
           if current_id:
               issue_raw = subprocess.check_output(
                   ["gh", "api", f"repos/{repo}/issues/{issue_num}"],
@@ -156,9 +198,12 @@ jobs:
               issue_obj = json.loads(issue_raw)
               issue_body = (issue_obj.get("body") or "").strip()
               if issue_body:
-                  role, text = clean_message_for_history(issue_body)
-                  if text:
-                      history.append({"role": role, "content": text})
+                  try:
+                      role, text = clean_message_for_history(issue_body, encryption_key=enc_key)
+                      if text:
+                          history.append({"role": role, "content": text})
+                  except EncryptionError:
+                      skipped += 1
 
               comments_raw = subprocess.check_output(
                   ["gh", "api", f"repos/{repo}/issues/{issue_num}/comments?per_page=40"],
@@ -170,12 +215,17 @@ jobs:
                   body = (c.get("body") or "").strip()
                   if not body:
                       continue
-                  role, text = clean_message_for_history(body)
-                  if text:
-                      history.append({"role": role, "content": text})
+                  try:
+                      role, text = clean_message_for_history(body, encryption_key=enc_key)
+                      if text:
+                          history.append({"role": role, "content": text})
+                  except EncryptionError:
+                      skipped += 1
 
-          pathlib.Path("build/history.json").write_text(json.dumps(history), encoding="utf-8")
-          print(f"Loaded {len(history)} prior context messages.")
+          hist_path = pathlib.Path("build/history.json")
+          hist_path.write_text(json.dumps(history), encoding="utf-8")
+          os.chmod(hist_path, 0o600)
+          print(f"Loaded {len(history)} prior context messages (skipped {skipped} undecryptable).")
           PY
 
       - name: Start Ollama & load model
@@ -211,10 +261,18 @@ jobs:
         env:
           USE_RAG: ${{ steps.meta.outputs.use_rag }}
           DISPLAY_MODEL: ${{ steps.meta.outputs.display_model }}
+          ENCRYPT_REPLY: ${{ steps.meta.outputs.encrypt_reply }}
+          MODE: ${{ steps.meta.outputs.mode }}
+          CHAT_ENCRYPTION_KEY: ${{ secrets.CHAT_ENCRYPTION_KEY }}
         run: |
-          USER_PROMPT="$(cat build/user_prompt.txt)"
-          export USER_PROMPT
-          ARGS=(--model cyber-llm --display-model "$DISPLAY_MODEL" --output-file build/reply.md)
+          umask 077
+          ARGS=(
+            --model cyber-llm
+            --display-model "$DISPLAY_MODEL"
+            --prompt-file build/user_prompt.txt
+            --opts-file build/opts.json
+            --output-file build/reply.md
+          )
           if [ -f build/history.json ]; then
             ARGS+=(--history-file build/history.json)
           fi
@@ -222,20 +280,25 @@ jobs:
             ARGS+=(--no-rag)
           fi
           python3 -m scripts.query_ollama "${ARGS[@]}"
-          cat build/reply.md >> "$GITHUB_STEP_SUMMARY"
+          chmod 600 build/reply.md
+          # Never write chat content to GitHub step summary (public repo)
+          echo "Cyber LLM reply generated (encrypted=${ENCRYPT_REPLY}, mode=${MODE})." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post reply to Issue or PR
         if: steps.meta.outputs.issue_number != ''
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.meta.outputs.issue_number }}
-        run: gh issue comment "$ISSUE_NUMBER" --body-file build/reply.md
+          ENCRYPT_REPLY: ${{ steps.meta.outputs.encrypt_reply }}
+        run: |
+          if [ "$ENCRYPT_REPLY" = "true" ]; then
+            if ! grep -q '<!-- cyber-llm-enc:v1 -->' build/reply.md; then
+              echo "Refusing to post unencrypted reply when CHAT_ENCRYPTION_KEY is configured." >&2
+              exit 1
+            fi
+          fi
+          gh issue comment "$ISSUE_NUMBER" --body-file build/reply.md
 
-      - name: Upload reply artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cyber-llm-reply-${{ github.run_id }}
-          path: |
-            build/reply.md
-            build/Modelfile
-          retention-days: 14
+      - name: Clean up sensitive workspace files
+        if: always()
+        run: rm -f build/user_prompt.txt build/opts.json build/history.json build/reply.md build/Modelfile

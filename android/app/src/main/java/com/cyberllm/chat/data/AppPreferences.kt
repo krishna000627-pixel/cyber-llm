@@ -10,13 +10,57 @@ class AppPreferences(context: Context) {
     private val cacheDir = File(context.filesDir, "chat_cache").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun loadSettings(): RepoSettings {
-        val raw = prefs.getString(KEY_SETTINGS_JSON, null)
-        if (!raw.isNullOrBlank()) {
-            runCatching { return json.decodeFromString<RepoSettings>(raw) }
+    private fun readEncryptedString(key: String): String? {
+        val raw = prefs.getString(key, null) ?: return null
+        if (!LocalCrypto.isEncrypted(raw)) {
+            // Migrate legacy plaintext entry into Android Keystore ciphertext
+            runCatching {
+                prefs.edit().putString(key, LocalCrypto.encrypt(raw)).apply()
+            }
+            return raw
         }
-        // Migrate legacy v0.1/v0.2 keys seamlessly
-        return RepoSettings(
+        return LocalCrypto.decryptOrNull(raw)
+    }
+
+    private fun writeEncryptedString(key: String, value: String?) {
+        prefs.edit().apply {
+            if (value == null) remove(key)
+            else {
+                val enc = runCatching { LocalCrypto.encrypt(value) }.getOrNull()
+                if (enc != null) putString(key, enc)
+            }
+        }.apply()
+    }
+
+    private fun readEncryptedFile(file: File): String? {
+        if (!file.isFile) return null
+        val raw = runCatching { file.readText() }.getOrNull() ?: return null
+        if (!LocalCrypto.isEncrypted(raw)) {
+            // Migrate legacy plaintext cache file in place
+            runCatching { file.writeText(LocalCrypto.encrypt(raw)) }
+            return raw
+        }
+        return LocalCrypto.decryptOrNull(raw)
+    }
+
+    private fun writeEncryptedFile(file: File, value: String) {
+        runCatching {
+            file.writeText(LocalCrypto.encrypt(value))
+        }
+    }
+
+    fun loadSettings(): RepoSettings {
+        val raw = readEncryptedString(KEY_SETTINGS_JSON)
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val decoded = json.decodeFromString<RepoSettings>(raw)
+                // Remove legacy plaintext mirror keys if still present
+                clearLegacyPlaintextKeys()
+                return decoded
+            }
+        }
+        // Migrate legacy v0.1/v0.2 plaintext keys seamlessly into encrypted settings JSON
+        val legacy = RepoSettings(
             owner = prefs.getString(KEY_OWNER, "").orEmpty(),
             repo = prefs.getString(KEY_REPO, "").orEmpty(),
             token = prefs.getString(KEY_TOKEN, "").orEmpty(),
@@ -24,6 +68,10 @@ class AppPreferences(context: Context) {
                 .orEmpty()
                 .ifBlank { ModelMode.DEEP.displayName }
         )
+        if (legacy.owner.isNotBlank() || legacy.repo.isNotBlank() || legacy.token.isNotBlank()) {
+            saveSettings(legacy)
+        }
+        return legacy
     }
 
     fun saveSettings(settings: RepoSettings) {
@@ -31,15 +79,24 @@ class AppPreferences(context: Context) {
             owner = settings.owner.trim(),
             repo = settings.repo.trim(),
             token = settings.token.trim(),
+            chatEncryptionKey = settings.chatEncryptionKey.filterNot { it.isWhitespace() },
             modelLabel = settings.modelLabel.trim().ifBlank { settings.modeEnum.displayName }
         )
-        prefs.edit()
-            .putString(KEY_SETTINGS_JSON, json.encodeToString(clean))
-            .putString(KEY_OWNER, clean.owner)
-            .putString(KEY_REPO, clean.repo)
-            .putString(KEY_TOKEN, clean.token)
-            .putString(KEY_MODEL, clean.modelLabel)
-            .apply()
+        writeEncryptedString(KEY_SETTINGS_JSON, json.encodeToString(clean))
+        clearLegacyPlaintextKeys()
+    }
+
+    private fun clearLegacyPlaintextKeys() {
+        if (prefs.contains(KEY_OWNER) || prefs.contains(KEY_REPO) ||
+            prefs.contains(KEY_TOKEN) || prefs.contains(KEY_MODEL)
+        ) {
+            prefs.edit()
+                .remove(KEY_OWNER)
+                .remove(KEY_REPO)
+                .remove(KEY_TOKEN)
+                .remove(KEY_MODEL)
+                .apply()
+        }
     }
 
     fun loadLastIssueNumber(): Int? {
@@ -56,42 +113,38 @@ class AppPreferences(context: Context) {
 
     // Active run timer persistence so closing & reopening the app keeps exact elapsed time
     fun loadActiveWait(): ActiveWaitState? {
-        val raw = prefs.getString(KEY_ACTIVE_WAIT, null) ?: return null
+        val raw = readEncryptedString(KEY_ACTIVE_WAIT) ?: return null
         return runCatching { json.decodeFromString<ActiveWaitState>(raw) }.getOrNull()
     }
 
     fun saveActiveWait(state: ActiveWaitState?) {
-        prefs.edit().apply {
-            if (state == null) remove(KEY_ACTIVE_WAIT)
-            else putString(KEY_ACTIVE_WAIT, json.encodeToString(state))
-        }.apply()
+        if (state == null) writeEncryptedString(KEY_ACTIVE_WAIT, null)
+        else writeEncryptedString(KEY_ACTIVE_WAIT, json.encodeToString(state))
     }
 
-    // Instant-load local chat cache (threads + messages)
+    // Instant-load local chat cache (Android Keystore AES-256-GCM encrypted)
     fun loadCachedThreads(): List<ChatThread> {
-        val file = File(cacheDir, "threads.json")
-        if (!file.isFile) return emptyList()
-        return runCatching { json.decodeFromString<List<ChatThread>>(file.readText()) }
+        val raw = readEncryptedFile(File(cacheDir, "threads.json")) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ChatThread>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCachedThreads(threads: List<ChatThread>) {
-        runCatching {
-            File(cacheDir, "threads.json").writeText(json.encodeToString(threads))
-        }
+        writeEncryptedFile(File(cacheDir, "threads.json"), json.encodeToString(threads))
     }
 
     fun loadCachedMessages(issueNumber: Int): List<ChatMessage> {
-        val file = File(cacheDir, "messages_$issueNumber.json")
-        if (!file.isFile) return emptyList()
-        return runCatching { json.decodeFromString<List<ChatMessage>>(file.readText()) }
+        val raw = readEncryptedFile(File(cacheDir, "messages_$issueNumber.json")) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<ChatMessage>>(raw) }
             .getOrDefault(emptyList())
     }
 
     fun saveCachedMessages(issueNumber: Int, messages: List<ChatMessage>) {
-        runCatching {
-            File(cacheDir, "messages_$issueNumber.json").writeText(json.encodeToString(messages))
-        }
+        writeEncryptedFile(File(cacheDir, "messages_$issueNumber.json"), json.encodeToString(messages))
+    }
+
+    fun deleteCachedMessages(issueNumber: Int) {
+        runCatching { File(cacheDir, "messages_$issueNumber.json").delete() }
     }
 
     fun clearChatCache() {

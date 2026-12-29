@@ -3,9 +3,14 @@ package com.cyberllm.chat.data
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.util.Locale
 
 enum class MessageRole {
     USER,
@@ -28,6 +33,9 @@ data class RepoSettings(
     val owner: String = "",
     val repo: String = "",
     val token: String = "",
+    // Encryption (E2EE on GitHub + Android Keystore locally)
+    val encryptGitHubChats: Boolean = true,
+    val chatEncryptionKey: String = "",
     // Prompts & Context
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val useHistory: Boolean = true,
@@ -51,6 +59,9 @@ data class RepoSettings(
 ) {
     val isConfigured: Boolean
         get() = owner.isNotBlank() && repo.isNotBlank() && token.isNotBlank()
+
+    val hasValidEncryptionKey: Boolean
+        get() = ChatCrypto.isValidKey(chatEncryptionKey)
 
     val modeEnum: ModelMode
         get() = ModelMode.fromId(defaultMode)
@@ -89,7 +100,9 @@ data class ChatMessage(
     val reasoningTrace: String? = null,
     val ragSources: List<String> = emptyList(),
     val durationSeconds: Int? = null,
-    val historyMsgsUsed: Int? = null
+    val historyMsgsUsed: Int? = null,
+    val isEncrypted: Boolean = false,
+    val decryptionError: Boolean = false
 )
 
 @Serializable
@@ -164,9 +177,81 @@ object ReplyParser {
 
     fun isAssistantReply(body: String): Boolean = body.trimStart().startsWith(REPLY_MARKER)
 
-    fun parseMessage(id: Long, body: String, createdAt: String): ChatMessage {
+    fun extractEncryptedTitle(body: String, encryptionKey: String): String? {
+        if (!ChatCrypto.isEncryptedBody(body) || !ChatCrypto.isValidKey(encryptionKey)) return null
+        val payload = ChatCrypto.extractPayload(body) ?: return null
+        return runCatching {
+            val raw = ChatCrypto.decryptString(payload, encryptionKey)
+            val obj = json.parseToJsonElement(raw).jsonObject
+            obj["title"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    fun parseMessage(
+        id: Long,
+        body: String,
+        createdAt: String,
+        encryptionKey: String = ""
+    ): ChatMessage {
         val trimmed = body.trim()
-        if (!isAssistantReply(trimmed)) {
+        val isReply = isAssistantReply(trimmed)
+
+        if (ChatCrypto.isEncryptedBody(trimmed)) {
+            val payload = ChatCrypto.extractPayload(trimmed)
+            if (payload == null || !ChatCrypto.isValidKey(encryptionKey)) {
+                return ChatMessage(
+                    id = id,
+                    role = if (isReply) MessageRole.ASSISTANT else MessageRole.USER,
+                    text = "Encrypted message — add your matching Chat Encryption Key in Settings → Security & Encryption.",
+                    createdAt = createdAt,
+                    isEncrypted = true,
+                    decryptionError = true
+                )
+            }
+            return runCatching {
+                val raw = ChatCrypto.decryptString(payload, encryptionKey)
+                val obj = json.parseToJsonElement(raw).jsonObject
+                val type = obj["type"]?.jsonPrimitive?.contentOrNull
+                val resolvedRole = if (isReply || type == "assistant") MessageRole.ASSISTANT else MessageRole.USER
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (resolvedRole == MessageRole.USER) {
+                    ChatMessage(
+                        id = id,
+                        role = MessageRole.USER,
+                        text = text.ifEmpty { "(Empty message)" },
+                        createdAt = createdAt,
+                        isEncrypted = true
+                    )
+                } else {
+                    val sources = obj["sources"]?.jsonArray?.mapNotNull {
+                        it.jsonPrimitive.contentOrNull?.takeIf { s -> s.isNotBlank() }
+                    }.orEmpty()
+                    ChatMessage(
+                        id = id,
+                        role = MessageRole.ASSISTANT,
+                        text = text.ifEmpty { "(Empty response)" },
+                        createdAt = createdAt,
+                        modelName = obj["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                        reasoningTrace = obj["reasoning"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                        ragSources = sources,
+                        durationSeconds = obj["duration_s"]?.jsonPrimitive?.intOrNull,
+                        historyMsgsUsed = obj["history_msgs"]?.jsonPrimitive?.intOrNull,
+                        isEncrypted = true
+                    )
+                }
+            }.getOrElse {
+                ChatMessage(
+                    id = id,
+                    role = if (isReply) MessageRole.ASSISTANT else MessageRole.USER,
+                    text = "Unable to decrypt — key mismatch or corrupted payload.",
+                    createdAt = createdAt,
+                    isEncrypted = true,
+                    decryptionError = true
+                )
+            }
+        }
+
+        if (!isReply) {
             val cleaned = trimmed
                 .replaceFirst(slashPrefixRegex, "")
                 .replace(optsRegex, "")
@@ -176,7 +261,8 @@ object ReplyParser {
                 id = id,
                 role = MessageRole.USER,
                 text = cleaned.ifEmpty { trimmed },
-                createdAt = createdAt
+                createdAt = createdAt,
+                isEncrypted = false
             )
         }
 
@@ -233,7 +319,8 @@ object ReplyParser {
             reasoningTrace = reasoningTrace,
             ragSources = sources,
             durationSeconds = durationSeconds,
-            historyMsgsUsed = historyMsgsUsed
+            historyMsgsUsed = historyMsgsUsed,
+            isEncrypted = false
         )
     }
 
@@ -242,40 +329,50 @@ object ReplyParser {
         return if (cleaned.length <= 60) cleaned else cleaned.take(57).trimEnd() + "..."
     }
 
-    fun formatUserCommand(prompt: String, settings: RepoSettings, mode: ModelMode): String {
+    fun formatUserCommand(
+        prompt: String,
+        settings: RepoSettings,
+        mode: ModelMode,
+        title: String? = null
+    ): String {
         val clean = prompt.trim().replaceFirst(slashPrefixRegex, "").trim()
-        val prefix = if (mode == ModelMode.FAST) "/cyber-fast" else "/cyber"
         val customSys = settings.systemPrompt.trim()
         val sendCustomSys = customSys.isNotEmpty() && customSys != RepoSettings.DEFAULT_SYSTEM_PROMPT.trim()
-        val optsMap = buildList {
-            add("\"mode\":\"${mode.id}\"")
-            add("\"use_rag\":${settings.useRag}")
-            add("\"top_k\":${settings.ragTopK.coerceIn(1, 10)}")
-            add("\"history_turns\":${if (settings.useHistory) settings.maxHistoryTurns.coerceIn(0, 12) else 0}")
-            add("\"temperature\":${"%.2f".format(java.util.Locale.US, settings.temperature)}")
-            add("\"num_ctx\":${settings.numCtx}")
+        val roundedTemp = "%.2f".format(Locale.US, settings.temperature).toDouble()
+        val optsObj = buildJsonObject {
+            put("mode", mode.id)
+            put("use_rag", settings.useRag)
+            put("top_k", settings.ragTopK.coerceIn(1, 10))
+            put("history_turns", if (settings.useHistory) settings.maxHistoryTurns.coerceIn(0, 12) else 0)
+            put("temperature", roundedTemp)
+            put("num_ctx", settings.numCtx)
             if (sendCustomSys && customSys.length <= 1500) {
-                add("\"system_prompt\":${jsonEncodeString(customSys)}")
+                put("system_prompt", customSys)
             }
-        }.joinToString(",")
-        return "$prefix <!-- cyber-opts: {$optsMap} -->\n$clean"
-    }
-
-    private fun jsonEncodeString(value: String): String =
-        buildString(value.length + 4) {
-            append('"')
-            for (ch in value) {
-                when (ch) {
-                    '\\' -> append("\\\\")
-                    '"' -> append("\\\"")
-                    '\n' -> append("\\n")
-                    '\r' -> append("\\r")
-                    '\t' -> append("\\t")
-                    else -> append(ch)
-                }
-            }
-            append('"')
         }
+
+        if (settings.encryptGitHubChats) {
+            if (!settings.hasValidEncryptionKey) {
+                throw IllegalStateException(
+                    "Encryption key required — open Settings → Security & Encryption first."
+                )
+            }
+            val envelope = buildJsonObject {
+                put("v", 1)
+                put("type", "user")
+                put("text", clean)
+                put("opts", optsObj)
+                if (!title.isNullOrBlank()) {
+                    put("title", title)
+                }
+            }.toString()
+            val payload = ChatCrypto.encryptString(envelope, settings.chatEncryptionKey)
+            return "/cyber\n${ChatCrypto.ENC_MARKER}\n$payload"
+        }
+
+        val prefix = if (mode == ModelMode.FAST) "/cyber-fast" else "/cyber"
+        return "$prefix <!-- cyber-opts: $optsObj -->\n$clean"
+    }
 
     fun formatDuration(seconds: Int): String {
         val safe = seconds.coerceAtLeast(0)

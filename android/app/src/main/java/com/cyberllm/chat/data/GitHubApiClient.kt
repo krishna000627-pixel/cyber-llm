@@ -112,9 +112,19 @@ class GitHubApiClient {
             val obj = item.jsonObject
             if (obj.containsKey("pull_request")) return@mapNotNull null
             val number = obj["number"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: "Chat #$number"
+            val rawBody = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val resolvedTitle = when {
+                ChatCrypto.isEncryptedBody(rawBody) -> {
+                    ReplyParser.extractEncryptedTitle(rawBody, settings.chatEncryptionKey)
+                        ?: "Encrypted Chat #$number"
+                }
+                rawTitle == ChatCrypto.ENCRYPTED_ISSUE_TITLE -> "Encrypted Chat #$number"
+                else -> rawTitle
+            }
             ChatThread(
                 number = number,
-                title = obj["title"]?.jsonPrimitive?.contentOrNull ?: "Chat #$number",
+                title = resolvedTitle,
                 updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 commentsCount = obj["comments"]?.jsonPrimitive?.intOrNull ?: 0,
                 htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -127,16 +137,19 @@ class GitHubApiClient {
         firstPrompt: String,
         mode: ModelMode
     ): ChatThread {
+        val realTitle = ReplyParser.formatTitle(firstPrompt)
+        val publicTitle = if (settings.encryptGitHubChats) ChatCrypto.ENCRYPTED_ISSUE_TITLE else realTitle
         val payload = buildJsonObject {
-            put("title", ReplyParser.formatTitle(firstPrompt))
-            put("body", ReplyParser.formatUserCommand(firstPrompt, settings, mode))
+            put("title", publicTitle)
+            put("body", ReplyParser.formatUserCommand(firstPrompt, settings, mode, title = realTitle))
         }.toString()
         val raw = request(settings, "POST", "${repoPath(settings)}/issues", payload)
         val obj = json.parseToJsonElement(raw).jsonObject
+        val number = obj["number"]?.jsonPrimitive?.intOrNull
+            ?: throw GitHubApiException(500, "Created issue missing number.")
         return ChatThread(
-            number = obj["number"]?.jsonPrimitive?.intOrNull
-                ?: throw GitHubApiException(500, "Created issue missing number."),
-            title = obj["title"]?.jsonPrimitive?.contentOrNull ?: ReplyParser.formatTitle(firstPrompt),
+            number = number,
+            title = if (settings.encryptGitHubChats) realTitle else (obj["title"]?.jsonPrimitive?.contentOrNull ?: realTitle),
             updatedAt = obj["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             commentsCount = 0,
             htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -160,7 +173,7 @@ class GitHubApiClient {
         if (issueBody.isNotBlank()) {
             val issueId = issueObj["id"]?.jsonPrimitive?.longOrNull ?: -issueNumber.toLong()
             val createdAt = issueObj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            messages.add(ReplyParser.parseMessage(issueId, issueBody, createdAt))
+            messages.add(ReplyParser.parseMessage(issueId, issueBody, createdAt, settings.chatEncryptionKey))
         }
 
         commentsArr.forEach { element ->
@@ -169,7 +182,7 @@ class GitHubApiClient {
             val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
             val createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
             if (body.isNotBlank()) {
-                messages.add(ReplyParser.parseMessage(id, body, createdAt))
+                messages.add(ReplyParser.parseMessage(id, body, createdAt, settings.chatEncryptionKey))
             }
         }
         return messages
@@ -194,7 +207,7 @@ class GitHubApiClient {
         val id = obj["id"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
         val body = obj["body"]?.jsonPrimitive?.contentOrNull ?: prompt
         val createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
-        return ReplyParser.parseMessage(id, body, createdAt)
+        return ReplyParser.parseMessage(id, body, createdAt, settings.chatEncryptionKey)
     }
 
     suspend fun getLatestWorkflowRun(

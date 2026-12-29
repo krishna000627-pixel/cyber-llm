@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any
 
 from scripts.config_loader import load_config
+from scripts.crypto_utils import (
+    EncryptionError,
+    decrypt_message_envelope,
+    is_encrypted_body,
+    wrap_encrypted_assistant,
+)
 from scripts.rag_query import format_context, search_index
 
 REPLY_MARKER = "<!-- cyber-llm-reply -->"
@@ -42,9 +48,18 @@ def extract_prompt_options(raw_prompt: str) -> tuple[str, dict[str, Any]]:
     return text, opts
 
 
-def clean_message_for_history(body: str) -> tuple[str, str]:
-    """Convert raw GitHub issue/comment Markdown into (role, clean_text)."""
+def clean_message_for_history(
+    body: str,
+    encryption_key: str | None = None,
+) -> tuple[str, str]:
+    """Convert raw GitHub issue/comment Markdown (encrypted or legacy) into (role, clean_text)."""
     trimmed = body.strip()
+    if is_encrypted_body(trimmed):
+        if not encryption_key or not encryption_key.strip():
+            raise EncryptionError("Encrypted history message found, but CHAT_ENCRYPTION_KEY is missing.")
+        role, env = decrypt_message_envelope(trimmed, encryption_key)
+        text = str(env.get("text", "")).strip()
+        return role, text
     if trimmed.startswith(REPLY_MARKER):
         text = trimmed[len(REPLY_MARKER) :].strip()
         text = META_RE.sub("", text).strip()
@@ -162,8 +177,22 @@ def format_reply_markdown(
     duration_s: int,
     citations: list[str] | None = None,
     history_used: int = 0,
+    encryption_key: str | None = None,
 ) -> str:
     thought, final_answer = split_reasoning_trace(answer)
+    if encryption_key and encryption_key.strip():
+        return wrap_encrypted_assistant(
+            {
+                "model": model,
+                "duration_s": max(0, duration_s),
+                "history_msgs": history_used,
+                "rag_hits": len(citations or []),
+                "text": final_answer,
+                "reasoning": thought or None,
+                "sources": list(citations or []),
+            },
+            encryption_key,
+        )
     meta = {
         "duration_s": max(0, duration_s),
         "model": model,
@@ -187,7 +216,9 @@ def format_reply_markdown(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Query Ollama with RAG & multi-turn history.")
     parser.add_argument("--config", default="configs/default.yaml")
-    parser.add_argument("--prompt", default=None, help="Prompt text (or use USER_PROMPT env var).")
+    parser.add_argument("--prompt", default=None, help="Prompt text (or use USER_PROMPT / --prompt-file).")
+    parser.add_argument("--prompt-file", default=None, help="Read prompt text from file (preferred).")
+    parser.add_argument("--opts-file", default=None, help="Optional JSON file containing prompt options.")
     parser.add_argument("--model", default=None)
     parser.add_argument("--display-model", default=None)
     parser.add_argument("--system-prompt-file", default=None)
@@ -206,12 +237,34 @@ def main(argv: list[str] | None = None) -> int:
     paths_cfg = cfg.get("paths", {})
     project_cfg = cfg.get("project", {})
 
-    raw_question = (args.prompt or os.environ.get("USER_PROMPT", "")).strip()
+    encryption_key = os.environ.get("CHAT_ENCRYPTION_KEY", "").strip() or None
+
+    if args.prompt_file and Path(args.prompt_file).is_file():
+        raw_question = Path(args.prompt_file).read_text(encoding="utf-8").strip()
+    else:
+        raw_question = (args.prompt or os.environ.get("USER_PROMPT", "")).strip()
     if not raw_question:
-        print("Error: prompt is empty. Pass --prompt or set USER_PROMPT.", file=sys.stderr)
+        print("Error: prompt is empty. Pass --prompt-file, --prompt, or set USER_PROMPT.", file=sys.stderr)
         return 1
 
-    question, opts = extract_prompt_options(raw_question)
+    if is_encrypted_body(raw_question):
+        if not encryption_key:
+            print("Error: encrypted prompt received but CHAT_ENCRYPTION_KEY is not set.", file=sys.stderr)
+            return 1
+        _, env = decrypt_message_envelope(raw_question, encryption_key)
+        question = str(env.get("text", "")).strip()
+        opts = env.get("opts") if isinstance(env.get("opts"), dict) else {}
+    else:
+        question, opts = extract_prompt_options(raw_question)
+
+    if args.opts_file and Path(args.opts_file).is_file():
+        try:
+            file_opts = json.loads(Path(args.opts_file).read_text(encoding="utf-8"))
+            if isinstance(file_opts, dict):
+                opts = {**file_opts, **opts}
+        except (OSError, json.JSONDecodeError):
+            pass
+
     if not question:
         print("Error: prompt is empty after removing command prefix.", file=sys.stderr)
         return 1
@@ -306,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         duration_s=duration_s,
         citations=citations,
         history_used=len(history),
+        encryption_key=encryption_key,
     )
 
     if args.output_file:

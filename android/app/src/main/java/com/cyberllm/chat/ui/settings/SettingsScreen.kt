@@ -1,7 +1,13 @@
 package com.cyberllm.chat.ui.settings
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,8 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Speed
@@ -63,11 +72,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.cyberllm.chat.data.ChatCrypto
 import com.cyberllm.chat.data.ModelMode
 import com.cyberllm.chat.data.RepoSettings
 import com.cyberllm.chat.ui.ChatUiState
 import com.cyberllm.chat.ui.ChatViewModel
 import com.cyberllm.chat.ui.SettingsPage
+import com.cyberllm.chat.ui.theme.AccentAmber
 import com.cyberllm.chat.ui.theme.AccentCyan
 import com.cyberllm.chat.ui.theme.AccentEmerald
 import com.cyberllm.chat.ui.theme.BgObsidian
@@ -89,6 +100,7 @@ fun SettingsScreen(
     val title = when (page) {
         SettingsPage.HOME -> "Settings"
         SettingsPage.GITHUB -> "GitHub Bridge"
+        SettingsPage.SECURITY -> "Security & Encryption"
         SettingsPage.PROMPTS -> "System Prompt & Context"
         SettingsPage.MODEL -> "Model & Timer"
         SettingsPage.DISPLAY -> "Display & Cache"
@@ -130,6 +142,7 @@ fun SettingsScreen(
             when (page) {
                 SettingsPage.HOME -> SettingsHomeContent(state, viewModel)
                 SettingsPage.GITHUB -> GitHubSettingsContent(state, viewModel)
+                SettingsPage.SECURITY -> SecuritySettingsContent(state, viewModel)
                 SettingsPage.PROMPTS -> PromptSettingsContent(state, viewModel)
                 SettingsPage.MODEL -> ModelSettingsContent(state, viewModel)
                 SettingsPage.DISPLAY -> DisplaySettingsContent(state, viewModel)
@@ -147,6 +160,16 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
         title = "GitHub Bridge",
         subtitle = if (s.isConfigured) "${s.owner}/${s.repo}" else "Not connected — tap to configure",
         onClick = { viewModel.navigateSettings(SettingsPage.GITHUB) }
+    )
+    SettingsNavCard(
+        icon = Icons.Default.Lock,
+        title = "Security & Encryption",
+        subtitle = when {
+            !s.encryptGitHubChats -> "Local encrypted • GitHub E2EE disabled"
+            s.hasValidEncryptionKey -> "AES-256-GCM active (local + GitHub E2EE)"
+            else -> "Action needed — set Chat Encryption Key"
+        },
+        onClick = { viewModel.navigateSettings(SettingsPage.SECURITY) }
     )
     SettingsNavCard(
         icon = Icons.Default.Psychology,
@@ -169,7 +192,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
     SettingsNavCard(
         icon = Icons.Default.Info,
         title = "About & Diagnostics",
-        subtitle = "Cyber LLM v0.3.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+        subtitle = "Cyber LLM v0.4.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
         onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
     )
 }
@@ -282,6 +305,165 @@ private fun GitHubSettingsContent(state: ChatUiState, viewModel: ChatViewModel) 
         } else {
             Text("Save & Test Connection")
         }
+    }
+}
+
+@Composable
+private fun SecuritySettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
+    val s = state.settings
+    val context = LocalContext.current
+    var encryptGitHub by remember(s.encryptGitHubChats) { mutableStateOf(s.encryptGitHubChats) }
+    var keyText by remember(s.chatEncryptionKey) { mutableStateOf(s.chatEncryptionKey) }
+    var showKey by remember { mutableStateOf(false) }
+
+    val cleanKey = keyText.filterNot { it.isWhitespace() }
+    val keyValid = ChatCrypto.isValidKey(cleanKey)
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = SurfaceElevated,
+        border = BorderStroke(1.dp, if (keyValid || !encryptGitHub) AccentEmerald.copy(alpha = 0.45f) else AccentAmber.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = if (keyValid || !encryptGitHub) AccentEmerald else AccentAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text("Encryption Status", style = MaterialTheme.typography.titleMedium)
+            }
+            Text(
+                "• Local device cache & PAT: Encrypted (Android Keystore AES-256-GCM)",
+                style = MaterialTheme.typography.bodySmall,
+                color = AccentEmerald
+            )
+            Text(
+                text = when {
+                    !encryptGitHub -> "• GitHub E2EE: Disabled (chats sent in plaintext)"
+                    keyValid -> "• GitHub E2EE: Active (Issues, titles & replies encrypted)"
+                    else -> "• GitHub E2EE: Key missing — set key before sending"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = when {
+                    !encryptGitHub -> DangerRed
+                    keyValid -> AccentEmerald
+                    else -> AccentAmber
+                }
+            )
+        }
+    }
+
+    SwitchRow("Encrypt GitHub chats (E2EE)", encryptGitHub) { encryptGitHub = it }
+
+    OutlinedTextField(
+        value = keyText,
+        onValueChange = { keyText = it },
+        label = { Text("Chat Encryption Key (Base64, 256-bit)") },
+        singleLine = true,
+        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = { showKey = !showKey }) {
+                Icon(
+                    if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                    contentDescription = "Toggle key visibility"
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    if (cleanKey.isNotEmpty()) {
+        Text(
+            text = if (keyValid) "Valid 256-bit AES-GCM key" else "Invalid key — expected 32-byte Base64 string (44 chars)",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (keyValid) AccentEmerald else DangerRed
+        )
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = {
+                keyText = viewModel.generateNewEncryptionKey()
+                showKey = true
+                viewModel.notify("Generated new key — copy to GitHub Secret & save")
+            },
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Generate")
+        }
+        OutlinedButton(
+            onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = ClipData.newPlainText("Cyber LLM Key", cleanKey)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                cm.setPrimaryClip(clip)
+                viewModel.notify("Encryption key copied (sensitive)")
+            },
+            enabled = keyValid,
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Copy Key")
+        }
+    }
+
+    Button(
+        onClick = {
+            viewModel.updateSettings(
+                s.copy(
+                    encryptGitHubChats = encryptGitHub,
+                    chatEncryptionKey = cleanKey
+                ),
+                notice = "Security settings saved"
+            )
+        },
+        enabled = !encryptGitHub || keyValid,
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald)
+    ) {
+        Text("Save Encryption Settings")
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SurfaceElevated,
+        border = BorderStroke(1.dp, BorderSubtle),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "GitHub Secret Setup:\n" +
+                "1. Repo → Settings → Secrets and variables → Actions\n" +
+                "2. Set secret name: CHAT_ENCRYPTION_KEY\n" +
+                "3. Paste the exact same Base64 key here and tap Save.\n" +
+                "4. To rotate later, update both the secret and this field.",
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+            color = TextSecondary,
+            modifier = Modifier.padding(12.dp)
+        )
+    }
+
+    HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+    OutlinedButton(
+        onClick = { viewModel.clearLocalCache() },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Clear Encrypted Local Cache")
     }
 }
 
@@ -484,7 +666,7 @@ private fun DisplaySettingsContent(state: ChatUiState, viewModel: ChatViewModel)
         Text("Clear Local Chat Cache")
     }
     Text(
-        "Chats are cached locally so threads open instantaneously and the wait timer stays accurate if you reopen the app.",
+        "Chats and credentials are encrypted locally with Android Keystore AES-256-GCM so threads open fast without storing plaintext on disk.",
         style = MaterialTheme.typography.bodySmall,
         color = TextSecondary
     )
@@ -501,7 +683,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Cyber LLM Android", style = MaterialTheme.typography.titleMedium)
-            Text("Version 0.3.0 (build 3)", style = MaterialTheme.typography.labelSmall, color = AccentEmerald)
+            Text("Version 0.4.0 (build 4)", style = MaterialTheme.typography.labelSmall, color = AccentEmerald)
             Text(
                 "Repository: ${state.settings.owner.ifBlank { "—" }}/${state.settings.repo.ifBlank { "—" }}",
                 style = MaterialTheme.typography.bodySmall

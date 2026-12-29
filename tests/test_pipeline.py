@@ -8,6 +8,17 @@ import unittest
 from pathlib import Path
 
 from scripts.config_loader import load_config
+from scripts.crypto_utils import (
+    ENC_MARKER,
+    EncryptionError,
+    REPLY_MARKER,
+    decrypt_message_envelope,
+    generate_key_b64,
+    is_encrypted_body,
+    is_valid_key,
+    wrap_encrypted_assistant,
+    wrap_encrypted_user,
+)
 from scripts.export_modelfile import render_modelfile
 from scripts.query_ollama import (
     build_user_prompt,
@@ -150,6 +161,73 @@ class TestPipeline(unittest.TestCase):
         lines = Path("datasets/sample_cyber_sft.jsonl").read_text(encoding="utf-8").splitlines()
         parsed = [json.loads(line) for line in lines if line.strip()]
         self.assertTrue(all("messages" in item for item in parsed))
+
+    def test_e2e_crypto_roundtrip_and_tamper(self) -> None:
+        key = generate_key_b64()
+        other_key = generate_key_b64()
+        self.assertTrue(is_valid_key(key))
+        self.assertFalse(is_valid_key("not-a-key"))
+
+        try:
+            wrapped_user = wrap_encrypted_user(
+                "Explain SSRF mitigation",
+                key,
+                opts={"mode": "fast", "use_rag": False},
+                title="SSRF Mitigation",
+            )
+        except EncryptionError as exc:
+            if "cryptography" in str(exc):
+                self.skipTest("cryptography package not installed locally")
+            raise
+
+        self.assertTrue(wrapped_user.startswith("/cyber\n"))
+        self.assertIn(ENC_MARKER, wrapped_user)
+        self.assertNotIn("SSRF", wrapped_user)
+        self.assertTrue(is_encrypted_body(wrapped_user))
+
+        role, env = decrypt_message_envelope(wrapped_user, key)
+        self.assertEqual(role, "user")
+        self.assertEqual(env["text"], "Explain SSRF mitigation")
+        self.assertEqual(env["title"], "SSRF Mitigation")
+        self.assertEqual(env["opts"]["mode"], "fast")
+
+        # Wrong key must fail
+        with self.assertRaises(EncryptionError):
+            decrypt_message_envelope(wrapped_user, other_key)
+
+        # History helper decrypts cleanly
+        h_role, h_text = clean_message_for_history(wrapped_user, encryption_key=key)
+        self.assertEqual((h_role, h_text), ("user", "Explain SSRF mitigation"))
+
+        # Encrypted assistant reply hides answer, reasoning, and sources
+        reply_md = format_reply_markdown(
+            "foundation-sec-8b-reasoning",
+            "<think>Internal secret trace</think>\nBlock private IP ranges.",
+            19,
+            citations=["- `owasp-top-10.md` — SSRF (`0.90`)"],
+            history_used=2,
+            encryption_key=key,
+        )
+        self.assertTrue(reply_md.startswith(f"{REPLY_MARKER}\n{ENC_MARKER}\n"))
+        self.assertNotIn("Block private IP", reply_md)
+        self.assertNotIn("Internal secret trace", reply_md)
+
+        r_role, r_env = decrypt_message_envelope(reply_md, key)
+        self.assertEqual(r_role, "assistant")
+        self.assertEqual(r_env["text"], "Block private IP ranges.")
+        self.assertEqual(r_env["reasoning"], "Internal secret trace")
+        self.assertEqual(r_env["duration_s"], 19)
+        self.assertEqual(r_env["history_msgs"], 2)
+        self.assertEqual(len(r_env["sources"]), 1)
+
+        # Tampered payload must fail GCM authentication
+        tampered = reply_md[:-4] + ("AAAA" if not reply_md.endswith("AAAA\n") else "BBBB") + "\n"
+        with self.assertRaises(EncryptionError):
+            decrypt_message_envelope(tampered, key)
+
+        # Direct helper check
+        wrapped_a = wrap_encrypted_assistant({"text": "ok"}, key)
+        self.assertEqual(clean_message_for_history(wrapped_a, encryption_key=key), ("assistant", "ok"))
 
 
 if __name__ == "__main__":

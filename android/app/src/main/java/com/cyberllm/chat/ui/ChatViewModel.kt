@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cyberllm.chat.data.ActiveWaitState
 import com.cyberllm.chat.data.AppPreferences
+import com.cyberllm.chat.data.ChatCrypto
 import com.cyberllm.chat.data.ChatMessage
 import com.cyberllm.chat.data.ChatThread
 import com.cyberllm.chat.data.GitHubApiClient
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 enum class SettingsPage {
     HOME,
     GITHUB,
+    SECURITY,
     PROMPTS,
     MODEL,
     DISPLAY,
@@ -294,7 +296,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLocalCache() {
         prefs.clearChatCache()
-        _uiState.update { it.copy(statusNotice = "Local chat cache cleared") }
+        _uiState.update { it.copy(statusNotice = "Encrypted local chat cache cleared") }
+    }
+
+    fun generateNewEncryptionKey(): String = ChatCrypto.generateKeyBase64()
+
+    fun notify(message: String) {
+        _uiState.update { it.copy(statusNotice = message) }
     }
 
     fun startNewChat() {
@@ -314,10 +322,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(showSettings = true, settingsPage = SettingsPage.GITHUB) }
             return
         }
+        if (settings.encryptGitHubChats && !settings.hasValidEncryptionKey) {
+            _uiState.update {
+                it.copy(
+                    error = "Encryption key required — open Settings → Security & Encryption to set your key.",
+                    showSettings = true,
+                    settingsPage = SettingsPage.SECURITY
+                )
+            }
+            return
+        }
         if (!silent) _uiState.update { it.copy(isLoadingThreads = true, error = null) }
         viewModelScope.launch {
             runCatching { api.listThreads(settings) }
-                .onSuccess { threads ->
+                .onSuccess { fetched ->
+                    val existingTitles = _uiState.value.threads.associate { it.number to it.title }
+                    val threads = fetched.map { t ->
+                        val fallback = "Encrypted Chat #${t.number}"
+                        val cachedTitle = existingTitles[t.number]
+                        if (t.title == fallback && cachedTitle != null && cachedTitle != fallback) {
+                            t.copy(title = cachedTitle)
+                        } else t
+                    }
                     prefs.saveCachedThreads(threads)
                     _uiState.update { it.copy(threads = threads, isLoadingThreads = false) }
                     if (openLastIssue && _uiState.value.activeThread == null) {
@@ -359,6 +385,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess {
                     val remaining = _uiState.value.threads.filterNot { it.number == thread.number }
                     prefs.saveCachedThreads(remaining)
+                    prefs.deleteCachedMessages(thread.number)
                     val wasActive = _uiState.value.activeThread?.number == thread.number
                     if (wasActive) {
                         stopPolling()
@@ -424,6 +451,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val settings = _uiState.value.settings
         if (!settings.isConfigured) {
             _uiState.update { it.copy(showSettings = true, settingsPage = SettingsPage.GITHUB) }
+            return
+        }
+        if (settings.encryptGitHubChats && !settings.hasValidEncryptionKey) {
+            _uiState.update {
+                it.copy(
+                    error = "Encryption key required — open Settings → Security & Encryption to set your key.",
+                    showSettings = true,
+                    settingsPage = SettingsPage.SECURITY
+                )
+            }
             return
         }
 
