@@ -135,7 +135,7 @@ jobs:
               use_rag = bool(opts["use_rag"])
 
           model = fast_model if mode == "fast" else deep_model
-          display_label = "qwen2.5:3b" if mode == "fast" else "foundation-sec-8b-reasoning"
+          display_label = "foundation-sec-8b-reasoning" if "foundation-sec-8b" in model.lower() else model
           safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", model).strip("-")
           encrypt_reply = bool(enc_key)
 
