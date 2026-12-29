@@ -6,7 +6,7 @@ on:
       model:
         description: "Ollama / hf.co model tag to pre-download and cache"
         required: false
-        default: "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"
+        default: "qwen2.5-coder:14b"
         type: string
   push:
     branches: [main]
@@ -20,7 +20,7 @@ permissions:
 jobs:
   warm-cache:
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -36,7 +36,7 @@ jobs:
           python3 - <<'PY'
           import os, re
           from scripts.config_loader import load_config
-          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
+          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "qwen2.5-coder:14b"))
           tag = os.environ.get("INPUT_MODEL", "").strip() or cfg_model
           safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", tag).strip("-")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:

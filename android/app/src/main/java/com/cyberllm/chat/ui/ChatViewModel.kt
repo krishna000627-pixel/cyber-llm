@@ -707,7 +707,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
         pollJob = viewModelScope.launch {
             val settings = _uiState.value.settings
-            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 1200) * 1000L
+            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 1800) * 1000L
             val pollDelayMs = settings.pollIntervalSeconds.coerceIn(6, 30) * 1000L
 
             while (System.currentTimeMillis() - waitState.startedAtMs < maxWaitMs) {

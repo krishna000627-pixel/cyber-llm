@@ -1255,7 +1255,7 @@ private fun ComposerBar(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = if (activeMode == ModelMode.DEEP) "Foundation-Sec 8B" else "Qwen 3B (uncached)",
+                                    text = if (activeMode == ModelMode.DEEP) "Qwen2.5-Coder 14B" else "Qwen 3B (uncached)",
                                     fontFamily = JetBrainsMono,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,

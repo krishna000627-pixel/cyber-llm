@@ -18,7 +18,7 @@ enum class MessageRole {
 }
 
 enum class ModelMode(val id: String, val shortLabel: String, val displayName: String) {
-    DEEP("deep", "8B", "foundation-sec-8b-reasoning"),
+    DEEP("deep", "14B", "qwen2.5-coder:14b"),
     FAST("fast", "3B", "qwen2.5:3b");
 
     companion object {
@@ -68,13 +68,13 @@ data class RepoSettings(
     val ragTopK: Int = 4,
     // Model & Timer
     val defaultMode: String = "deep",
-    val modelLabel: String = "foundation-sec-8b-reasoning",
+    val modelLabel: String = "qwen2.5-coder:14b",
     val temperature: Float = 0.2f,
     val repeatPenalty: Float = 1.15f,
-    val numPredict: Int = 1800,
+    val numPredict: Int = 1200,
     val numCtx: Int = 4096,
     val pollIntervalSeconds: Int = 10,
-    val waitTimeoutSeconds: Int = 720,
+    val waitTimeoutSeconds: Int = 900,
     // Display & Appearance
     val themeId: String = "obsidian",
     val darkModeOption: String = "system",

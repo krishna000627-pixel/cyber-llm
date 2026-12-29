@@ -8,17 +8,17 @@ project:
 
 ollama:
   host: http://127.0.0.1:11434
-  # Deep mode: Cisco Foundation AI cybersecurity reasoning model (4.50 GiB Q4_K_M — fits comfortably in 16 GB RAM).
-  base_model: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M
-  # Fast mode (/cyber-fast): lighter model for quicker replies (~2-3x faster on CPU).
+  # Deep mode: Qwen2.5-Coder 14B (Q4_K_M ~9 GB — sole cached model, fits inside 16 GB RAM & 10 GB GH cache limit).
+  base_model: qwen2.5-coder:14b
+  # Fast mode (/cyber-fast): optional uncached lighter model.
   fast_model: qwen2.5:3b
   embed_model: nomic-embed-text
   temperature: 0.2
   repeat_penalty: 1.15
-  num_predict: 1800
+  num_predict: 1200
   num_ctx: 4096
   max_history_turns: 6
-  timeout_seconds: 720
+  timeout_seconds: 900
 
 rag:
   knowledge_dir: knowledge

@@ -51,7 +51,7 @@ jobs:
         !startsWith(github.event.comment.body, '<!-- cyber-llm-reply -->')
       )
     runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +86,7 @@ jobs:
           from scripts.query_ollama import extract_prompt_options
 
           ollama_cfg = load_config("configs/default.yaml").get("ollama", {})
-          deep_model = str(ollama_cfg.get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
+          deep_model = str(ollama_cfg.get("base_model", "qwen2.5-coder:14b"))
           fast_model = str(ollama_cfg.get("fast_model", "qwen2.5:3b"))
           enc_key = os.environ.get("CHAT_ENCRYPTION_KEY", "").strip()
 

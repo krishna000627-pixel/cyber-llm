@@ -271,7 +271,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.6.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.6.1 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -941,7 +941,7 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
         }
     }
     Text(
-        text = "Deep = Foundation-Sec-8B-Reasoning (cached ~4.5 GB, best for cyber work)\nFast = qwen2.5:3b (optional uncached fallback)",
+        text = "Deep = qwen2.5-coder:14b (sole cached model ~9 GB, best for cyber & code audits)\nFast = qwen2.5:3b (optional uncached fallback)",
         style = MaterialTheme.typography.bodySmall,
         color = p.textSecondary
     )
@@ -966,7 +966,7 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
             SleekSlider(value = pollSec, onValueChange = { pollSec = it }, valueRange = 6f..20f)
 
             SliderLabel("Max wait timeout", "${timeoutMin.roundToInt()} min")
-            SleekSlider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 4f..20f)
+            SleekSlider(value = timeoutMin, onValueChange = { timeoutMin = it }, valueRange = 6f..25f)
         }
     }
 
@@ -998,14 +998,14 @@ private fun ModelSettingsContent(state: ChatUiState, viewModel: ChatViewModel) {
             onClick = {
                 viewModel.triggerWorkflow(
                     "cache-model.yml",
-                    "Cache Foundation-Sec-8B",
-                    mapOf("model" to "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M")
+                    "Cache Qwen2.5-Coder 14B",
+                    mapOf("model" to "qwen2.5-coder:14b")
                 )
             },
             enabled = !state.isDispatchingWorkflow && s.isConfigured,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.weight(1f)
-        ) { Text("Cache 8B Deep") }
+        ) { Text("Cache 14B") }
         OutlinedButton(
             onClick = {
                 viewModel.triggerWorkflow("rag-index.yml", "RAG Index", mapOf("backend" to "tfidf"))
@@ -1083,7 +1083,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.6.0 • build 8",
+                    "v0.6.1 • build 9",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
