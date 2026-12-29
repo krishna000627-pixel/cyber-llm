@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight dependencies
+        run: python3 -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Check Python syntax
+        run: python3 -m compileall -q scripts tests
+
+      - name: Validate workflow YAML files
+        run: |
+          python3 -c "
+          import pathlib, yaml
+          for p in sorted(pathlib.Path('.github/workflows').glob('*.yml')):
+              yaml.safe_load(p.read_text(encoding='utf-8'))
+              print('OK:', p)
+          yaml.safe_load(pathlib.Path('configs/default.yaml').read_text(encoding='utf-8'))
+          print('OK: configs/default.yaml')
+          "
+
+      - name: Validate datasets
+        run: |
+          for f in datasets/*.jsonl; do
+            echo "Validating $f"
+            python3 -m scripts.validate_dataset "$f"
+          done
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Dry-run LoRA trainer config
+        run: python3 -m scripts.train_lora --dry-run

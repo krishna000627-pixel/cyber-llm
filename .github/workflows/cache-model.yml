@@ -1,0 +1,71 @@
+name: Cache Ollama Model
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Ollama model tag to pre-download and cache"
+        required: false
+        default: "qwen2.5:3b"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - "configs/default.yaml"
+      - ".github/workflows/cache-model.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  warm-cache:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Resolve model tag
+        id: model
+        env:
+          INPUT_MODEL: ${{ inputs.model }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from scripts.config_loader import load_config
+          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "qwen2.5:3b"))
+          tag = os.environ.get("INPUT_MODEL", "").strip() or cfg_model
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
+          PY
+
+      - name: Restore/save Ollama model cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ runner.os }}-${{ steps.model.outputs.tag }}
+
+      - name: Install Ollama and pull model into cache
+        env:
+          BASE_MODEL: ${{ steps.model.outputs.tag }}
+        run: |
+          export OLLAMA_MODELS="$HOME/.ollama/models"
+          mkdir -p "$OLLAMA_MODELS" build
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          OLLAMA_MODELS="$OLLAMA_MODELS" nohup ollama serve > build/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull "$BASE_MODEL"
+          ollama list
+          du -sh "$OLLAMA_MODELS"
+          echo "Cached model: $BASE_MODEL" >> "$GITHUB_STEP_SUMMARY"

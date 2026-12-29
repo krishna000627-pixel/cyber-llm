@@ -1,0 +1,22 @@
+# Build artifacts & local indexes
+build/
+*.db
+*.gguf
+*.safetensors
+*.bin
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Ollama / HF local caches
+.ollama/
+.cache/

@@ -1,0 +1,60 @@
+name: RAG Index
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "knowledge/**"
+      - "scripts/rag_index.py"
+      - "configs/default.yaml"
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: "Embedding backend (tfidf runs offline in <1s; ollama uses nomic-embed-text)"
+        required: false
+        default: "tfidf"
+        type: choice
+        options:
+          - tfidf
+          - ollama
+
+permissions:
+  contents: read
+
+jobs:
+  build-index:
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build RAG index
+        env:
+          RAG_BACKEND: ${{ inputs.backend || 'tfidf' }}
+        run: |
+          python3 -m scripts.rag_index --backend "$RAG_BACKEND" > build/rag_stats.json
+          cat build/rag_stats.json
+          {
+            echo "### RAG Index Build"
+            echo '```json'
+            cat build/rag_stats.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke test retrieval
+        run: python3 -m scripts.rag_query --query "GitHub Actions command injection" --top-k 2
+
+      - name: Upload RAG index artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rag-index
+          path: |
+            build/rag_index.db
+            build/rag_stats.json
+          retention-days: 30

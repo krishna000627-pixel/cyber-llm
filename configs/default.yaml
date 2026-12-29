@@ -1,0 +1,48 @@
+# Central configuration for cyber-llm
+# Works out of the box on GitHub-hosted CPU runners (ubuntu-latest)
+# and scales up automatically when pointed at a self-hosted GPU runner.
+
+project:
+  name: cyber-llm
+  ollama_model_name: cyber-llm
+
+ollama:
+  host: http://127.0.0.1:11434
+  # Default model (qwen2.5:3b is best on 16 GB public GitHub runners; swap to qwen2.5:1.5b for 7 GB private runners).
+  base_model: qwen2.5:3b
+  embed_model: nomic-embed-text
+  temperature: 0.2
+  num_ctx: 4096
+  timeout_seconds: 180
+
+rag:
+  knowledge_dir: knowledge
+  index_path: build/rag_index.db
+  # "tfidf" runs in <1s with zero dependencies and matches CVEs/CWEs/commands accurately.
+  # "ollama" uses dense embeddings from ollama.embed_model (requires Ollama running).
+  backend: tfidf
+  chunk_size_chars: 900
+  chunk_overlap_chars: 150
+  top_k: 4
+
+training:
+  # CPU-friendly default for GitHub-hosted runners.
+  # For a self-hosted NVIDIA GPU (8-16 GB VRAM), switch to Qwen/Qwen2.5-7B-Instruct and use_qlora: true.
+  base_model: Qwen/Qwen2.5-0.5B-Instruct
+  dataset_path: datasets/sample_cyber_sft.jsonl
+  output_dir: build/lora-adapter
+  max_seq_length: 512
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 0.0002
+  lora_r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  use_qlora: false
+  max_steps: 20
+
+paths:
+  system_prompt: prompts/system_cyber.txt
+  modelfile_template: ollama/Modelfile.template
+  modelfile_output: build/Modelfile

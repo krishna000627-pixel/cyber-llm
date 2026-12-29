@@ -1,0 +1,166 @@
+name: Cyber LLM Query
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Defensive security question or log/code snippet to analyze"
+        required: true
+        type: string
+      model:
+        description: "Optional Ollama base model tag (default from configs/default.yaml)"
+        required: false
+        default: "qwen2.5:3b"
+        type: string
+      use_rag:
+        description: "Augment answer with local knowledge/ RAG snippets"
+        required: false
+        default: true
+        type: boolean
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: cyber-query-${{ github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  respond:
+    # Only run on manual dispatch OR authorized Issue/PR comments starting with /cyber
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issues' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) &&
+        startsWith(github.event.issue.body, '/cyber')
+      ) ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.comment.user.type != 'Bot' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        startsWith(github.event.comment.body, '/cyber') &&
+        !startsWith(github.event.comment.body, '<!-- cyber-llm-reply -->')
+      )
+    runs-on: ${{ vars.RUNNER_LABEL || 'ubuntu-latest' }}
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Determine prompt and model settings
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PROMPT: ${{ inputs.prompt }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_USE_RAG: ${{ inputs.use_rag }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          from scripts.config_loader import load_config
+          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "qwen2.5:3b"))
+          event = os.environ["EVENT_NAME"]
+          if event == "workflow_dispatch":
+              prompt = os.environ.get("INPUT_PROMPT", "").strip()
+              use_rag = os.environ.get("INPUT_USE_RAG", "true").lower() != "false"
+              model = os.environ.get("INPUT_MODEL", "").strip() or cfg_model
+              issue_num = ""
+          elif event == "issues":
+              prompt = os.environ.get("ISSUE_BODY", "").strip()
+              use_rag = True
+              model = cfg_model
+              issue_num = os.environ.get("ISSUE_NUMBER", "")
+          else:
+              prompt = os.environ.get("COMMENT_BODY", "").strip()
+              use_rag = True
+              model = cfg_model
+              issue_num = os.environ.get("ISSUE_NUMBER", "")
+
+          pathlib.Path("build").mkdir(parents=True, exist_ok=True)
+          pathlib.Path("build/user_prompt.txt").write_text(prompt, encoding="utf-8")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"base_model={model}\n")
+              fh.write(f"use_rag={str(use_rag).lower()}\n")
+              fh.write(f"issue_number={issue_num}\n")
+          PY
+
+      - name: Cache Ollama models
+        uses: actions/cache@v4
+        with:
+          path: ~/.ollama/models
+          key: ollama-${{ runner.os }}-${{ steps.meta.outputs.base_model }}
+
+      - name: Ensure Ollama is installed and running
+        env:
+          BASE_MODEL: ${{ steps.meta.outputs.base_model }}
+        run: |
+          export OLLAMA_MODELS="$HOME/.ollama/models"
+          mkdir -p "$OLLAMA_MODELS"
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          if ! curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+            OLLAMA_MODELS="$OLLAMA_MODELS" nohup ollama serve > build/ollama.log 2>&1 &
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+                break
+              fi
+              sleep 1
+            done
+          fi
+          curl -sf http://127.0.0.1:11434/api/tags >/dev/null
+          if ! ollama list | awk '{print $1}' | grep -Fxq "$BASE_MODEL"; then
+            ollama pull "$BASE_MODEL"
+          fi
+          python3 -m scripts.export_modelfile --base-model "$BASE_MODEL" --output build/Modelfile
+          ollama create cyber-llm -f build/Modelfile
+
+      - name: Build RAG index
+        if: steps.meta.outputs.use_rag == 'true'
+        run: python3 -m scripts.rag_index --backend tfidf
+
+      - name: Run local cyber-llm query
+        env:
+          USE_RAG: ${{ steps.meta.outputs.use_rag }}
+        run: |
+          USER_PROMPT="$(cat build/user_prompt.txt)"
+          export USER_PROMPT
+          if [ "$USE_RAG" = "true" ]; then
+            python3 -m scripts.query_ollama --model cyber-llm --output-file build/reply.md
+          else
+            python3 -m scripts.query_ollama --model cyber-llm --no-rag --output-file build/reply.md
+          fi
+          cat build/reply.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post reply to Issue or PR
+        if: steps.meta.outputs.issue_number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ steps.meta.outputs.issue_number }}
+        run: gh issue comment "$ISSUE_NUMBER" --body-file build/reply.md
+
+      - name: Upload reply artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cyber-llm-reply-${{ github.run_id }}
+          path: |
+            build/reply.md
+            build/Modelfile
+          retention-days: 14
