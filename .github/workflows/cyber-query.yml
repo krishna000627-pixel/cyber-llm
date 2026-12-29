@@ -4,14 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       prompt:
-        description: "Defensive security question or log/code snippet to analyze"
+        description: "Question or snippet to analyze"
         required: true
         type: string
-      model:
-        description: "Optional Ollama / hf.co model tag (default from configs/default.yaml)"
+      mode:
+        description: "deep (Foundation-Sec-8B-Reasoning) or fast (qwen2.5:3b)"
         required: false
-        default: "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"
-        type: string
+        default: "deep"
+        type: choice
+        options:
+          - deep
+          - fast
       use_rag:
         description: "Augment answer with local knowledge/ RAG snippets"
         required: false
@@ -33,7 +36,6 @@ concurrency:
 
 jobs:
   respond:
-    # Only run on manual dispatch OR authorized Issue/PR comments starting with /cyber
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (
@@ -58,58 +60,125 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Python dependencies
-        run: pip install -r requirements.txt
-
-      - name: Determine prompt and model settings
+      - name: Prepare prompt & mode
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PROMPT: ${{ inputs.prompt }}
-          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_MODE: ${{ inputs.mode }}
           INPUT_USE_RAG: ${{ inputs.use_rag }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
         run: |
+          pip install -q -r requirements.txt
           python3 - <<'PY'
           import os, pathlib, re
           from scripts.config_loader import load_config
-          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
+          from scripts.query_ollama import extract_prompt_options
+
+          ollama_cfg = load_config("configs/default.yaml").get("ollama", {})
+          deep_model = str(ollama_cfg.get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
+          fast_model = str(ollama_cfg.get("fast_model", "qwen2.5:3b"))
+
           event = os.environ["EVENT_NAME"]
           if event == "workflow_dispatch":
-              prompt = os.environ.get("INPUT_PROMPT", "").strip()
+              raw_prompt = os.environ.get("INPUT_PROMPT", "").strip()
               use_rag = os.environ.get("INPUT_USE_RAG", "true").lower() != "false"
-              model = os.environ.get("INPUT_MODEL", "").strip() or cfg_model
+              mode = os.environ.get("INPUT_MODE", "deep").strip().lower()
               issue_num = ""
+              comment_id = ""
           elif event == "issues":
-              prompt = os.environ.get("ISSUE_BODY", "").strip()
+              raw_prompt = os.environ.get("ISSUE_BODY", "").strip()
               use_rag = True
-              model = cfg_model
+              mode = "fast" if raw_prompt.lower().startswith("/cyber-fast") else "deep"
               issue_num = os.environ.get("ISSUE_NUMBER", "")
+              comment_id = ""
           else:
-              prompt = os.environ.get("COMMENT_BODY", "").strip()
+              raw_prompt = os.environ.get("COMMENT_BODY", "").strip()
               use_rag = True
-              model = cfg_model
+              mode = "fast" if raw_prompt.lower().startswith("/cyber-fast") else "deep"
               issue_num = os.environ.get("ISSUE_NUMBER", "")
+              comment_id = os.environ.get("COMMENT_ID", "")
 
+          _, opts = extract_prompt_options(raw_prompt)
+          if isinstance(opts.get("mode"), str) and opts["mode"].lower() in {"fast", "deep"}:
+              mode = opts["mode"].lower()
+          if "use_rag" in opts:
+              use_rag = bool(opts["use_rag"])
+
+          model = fast_model if mode == "fast" else deep_model
+          display_label = "qwen2.5:3b" if mode == "fast" else "foundation-sec-8b-reasoning"
           safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", model).strip("-")
+
           pathlib.Path("build").mkdir(parents=True, exist_ok=True)
-          pathlib.Path("build/user_prompt.txt").write_text(prompt, encoding="utf-8")
+          pathlib.Path("build/user_prompt.txt").write_text(raw_prompt, encoding="utf-8")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"base_model={model}\n")
+              fh.write(f"display_model={display_label}\n")
+              fh.write(f"mode={mode}\n")
               fh.write(f"cache_key={safe_key}\n")
               fh.write(f"use_rag={str(use_rag).lower()}\n")
               fh.write(f"issue_number={issue_num}\n")
+              fh.write(f"comment_id={comment_id}\n")
           PY
 
-      - name: Cache Ollama models
+      - name: Restore Ollama model cache
         uses: actions/cache@v4
         with:
           path: ~/.ollama/models
           key: ollama-${{ runner.os }}-${{ steps.meta.outputs.cache_key }}
 
-      - name: Ensure Ollama is installed and running
+      - name: Load conversation context
+        if: steps.meta.outputs.issue_number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.meta.outputs.issue_number }}
+          CURRENT_COMMENT_ID: ${{ steps.meta.outputs.comment_id }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          from scripts.query_ollama import clean_message_for_history
+
+          repo = os.environ["REPO"]
+          issue_num = os.environ["ISSUE_NUMBER"]
+          current_id = os.environ.get("CURRENT_COMMENT_ID", "")
+
+          # Only fetch history when replying to a follow-up comment (not initial issue open)
+          history = []
+          if current_id:
+              issue_raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/issues/{issue_num}"],
+                  text=True,
+              )
+              issue_obj = json.loads(issue_raw)
+              issue_body = (issue_obj.get("body") or "").strip()
+              if issue_body:
+                  role, text = clean_message_for_history(issue_body)
+                  if text:
+                      history.append({"role": role, "content": text})
+
+              comments_raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/issues/{issue_num}/comments?per_page=40"],
+                  text=True,
+              )
+              for c in json.loads(comments_raw):
+                  if str(c.get("id", "")) == str(current_id):
+                      break
+                  body = (c.get("body") or "").strip()
+                  if not body:
+                      continue
+                  role, text = clean_message_for_history(body)
+                  if text:
+                      history.append({"role": role, "content": text})
+
+          pathlib.Path("build/history.json").write_text(json.dumps(history), encoding="utf-8")
+          print(f"Loaded {len(history)} prior context messages.")
+          PY
+
+      - name: Start Ollama & load model
         env:
           BASE_MODEL: ${{ steps.meta.outputs.base_model }}
         run: |
@@ -138,17 +207,21 @@ jobs:
         if: steps.meta.outputs.use_rag == 'true'
         run: python3 -m scripts.rag_index --backend tfidf
 
-      - name: Run local cyber-llm query
+      - name: Generate model reply
         env:
           USE_RAG: ${{ steps.meta.outputs.use_rag }}
+          DISPLAY_MODEL: ${{ steps.meta.outputs.display_model }}
         run: |
           USER_PROMPT="$(cat build/user_prompt.txt)"
           export USER_PROMPT
-          if [ "$USE_RAG" = "true" ]; then
-            python3 -m scripts.query_ollama --model cyber-llm --output-file build/reply.md
-          else
-            python3 -m scripts.query_ollama --model cyber-llm --no-rag --output-file build/reply.md
+          ARGS=(--model cyber-llm --display-model "$DISPLAY_MODEL" --output-file build/reply.md)
+          if [ -f build/history.json ]; then
+            ARGS+=(--history-file build/history.json)
           fi
+          if [ "$USE_RAG" != "true" ]; then
+            ARGS+=(--no-rag)
+          fi
+          python3 -m scripts.query_ollama "${ARGS[@]}"
           cat build/reply.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post reply to Issue or PR

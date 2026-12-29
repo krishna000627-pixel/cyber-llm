@@ -1,5 +1,6 @@
 package com.cyberllm.chat.data
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -72,8 +73,8 @@ class GitHubApiClient {
             if (code !in 200..299) {
                 val hint = when (code) {
                     401 -> "Invalid or expired GitHub token (401)."
-                    403 -> "Token lacks required permission — grant Issues: Read & write and Actions: Read (403)."
-                    404 -> "Repository or issue not found — check owner/repo and token access (404)."
+                    403 -> "Token lacks permission — check Issues/Actions/Contents scopes (403)."
+                    404 -> "Not found — check owner/repo and token access (404)."
                     else -> {
                         val apiMsg = runCatching {
                             json.parseToJsonElement(text).jsonObject["message"]?.jsonPrimitive?.contentOrNull
@@ -121,10 +122,14 @@ class GitHubApiClient {
         }
     }
 
-    suspend fun createThread(settings: RepoSettings, firstPrompt: String): ChatThread {
+    suspend fun createThread(
+        settings: RepoSettings,
+        firstPrompt: String,
+        mode: ModelMode
+    ): ChatThread {
         val payload = buildJsonObject {
             put("title", ReplyParser.formatTitle(firstPrompt))
-            put("body", ReplyParser.formatUserCommand(firstPrompt))
+            put("body", ReplyParser.formatUserCommand(firstPrompt, settings, mode))
         }.toString()
         val raw = request(settings, "POST", "${repoPath(settings)}/issues", payload)
         val obj = json.parseToJsonElement(raw).jsonObject
@@ -136,6 +141,11 @@ class GitHubApiClient {
             commentsCount = 0,
             htmlUrl = obj["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty()
         )
+    }
+
+    suspend fun closeThread(settings: RepoSettings, issueNumber: Int) {
+        val payload = buildJsonObject { put("state", "closed") }.toString()
+        request(settings, "PATCH", "${repoPath(settings)}/issues/$issueNumber", payload)
     }
 
     suspend fun getThreadMessages(settings: RepoSettings, issueNumber: Int): List<ChatMessage> {
@@ -165,9 +175,14 @@ class GitHubApiClient {
         return messages
     }
 
-    suspend fun sendMessage(settings: RepoSettings, issueNumber: Int, prompt: String): ChatMessage {
+    suspend fun sendMessage(
+        settings: RepoSettings,
+        issueNumber: Int,
+        prompt: String,
+        mode: ModelMode
+    ): ChatMessage {
         val payload = buildJsonObject {
-            put("body", ReplyParser.formatUserCommand(prompt))
+            put("body", ReplyParser.formatUserCommand(prompt, settings, mode))
         }.toString()
         val raw = request(
             settings,
@@ -177,12 +192,15 @@ class GitHubApiClient {
         )
         val obj = json.parseToJsonElement(raw).jsonObject
         val id = obj["id"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
-        val body = obj["body"]?.jsonPrimitive?.contentOrNull ?: ReplyParser.formatUserCommand(prompt)
+        val body = obj["body"]?.jsonPrimitive?.contentOrNull ?: prompt
         val createdAt = obj["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
         return ReplyParser.parseMessage(id, body, createdAt)
     }
 
-    suspend fun getLatestWorkflowRun(settings: RepoSettings): WorkflowStatus? {
+    suspend fun getLatestWorkflowRun(
+        settings: RepoSettings,
+        includeSteps: Boolean = true
+    ): WorkflowStatus? {
         return runCatching {
             val raw = request(
                 settings,
@@ -192,12 +210,93 @@ class GitHubApiClient {
             val runs = json.parseToJsonElement(raw).jsonObject["workflow_runs"]?.jsonArray
                 ?: return@runCatching null
             val first = runs.firstOrNull()?.jsonObject ?: return@runCatching null
+            val runId = first["id"]?.jsonPrimitive?.longOrNull ?: 0L
+            val steps = if (includeSteps && runId > 0L) {
+                getWorkflowRunSteps(settings, runId)
+            } else {
+                emptyList()
+            }
             WorkflowStatus(
+                runId = runId,
                 status = first["status"]?.jsonPrimitive?.contentOrNull ?: "unknown",
                 conclusion = first["conclusion"]?.jsonPrimitive?.contentOrNull,
                 htmlUrl = first["html_url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                updatedAt = first["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                updatedAt = first["updated_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                createdAt = first["created_at"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                steps = steps
             )
         }.getOrNull()
+    }
+
+    suspend fun getWorkflowRunSteps(settings: RepoSettings, runId: Long): List<WorkflowStep> {
+        return runCatching {
+            val raw = request(settings, "GET", "${repoPath(settings)}/actions/runs/$runId/jobs")
+            val jobs = json.parseToJsonElement(raw).jsonObject["jobs"]?.jsonArray
+                ?: return@runCatching emptyList()
+            val firstJob = jobs.firstOrNull()?.jsonObject ?: return@runCatching emptyList()
+            val stepsArr = firstJob["steps"]?.jsonArray ?: return@runCatching emptyList()
+            stepsArr.mapNotNull { el ->
+                val obj = el.jsonObject
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                if (name.startsWith("Post ")) return@mapNotNull null
+                WorkflowStep(
+                    name = name,
+                    status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "queued",
+                    conclusion = obj["conclusion"]?.jsonPrimitive?.contentOrNull,
+                    number = obj["number"]?.jsonPrimitive?.intOrNull ?: 0
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun cancelWorkflowRun(settings: RepoSettings, runId: Long) {
+        request(settings, "POST", "${repoPath(settings)}/actions/runs/$runId/cancel", "{}")
+    }
+
+    suspend fun dispatchWorkflow(
+        settings: RepoSettings,
+        workflowFile: String,
+        ref: String = "main",
+        inputs: Map<String, String> = emptyMap()
+    ) {
+        val payload = buildJsonObject {
+            put("ref", ref)
+            if (inputs.isNotEmpty()) {
+                put("inputs", buildJsonObject {
+                    inputs.forEach { (k, v) -> put(k, v) }
+                })
+            }
+        }.toString()
+        request(
+            settings,
+            "POST",
+            "${repoPath(settings)}/actions/workflows/$workflowFile/dispatches",
+            payload
+        )
+    }
+
+    suspend fun getRepoFile(settings: RepoSettings, path: String): RepoFileContent {
+        val raw = request(settings, "GET", "${repoPath(settings)}/contents/$path")
+        val obj = json.parseToJsonElement(raw).jsonObject
+        val b64 = obj["content"]?.jsonPrimitive?.contentOrNull.orEmpty().replace("\n", "")
+        val decoded = String(Base64.decode(b64, Base64.DEFAULT), StandardCharsets.UTF_8)
+        val sha = obj["sha"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        return RepoFileContent(path = path, content = decoded, sha = sha)
+    }
+
+    suspend fun putRepoFile(
+        settings: RepoSettings,
+        path: String,
+        content: String,
+        sha: String?,
+        commitMessage: String
+    ) {
+        val encoded = Base64.encodeToString(content.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+        val payload = buildJsonObject {
+            put("message", commitMessage)
+            put("content", encoded)
+            if (!sha.isNullOrBlank()) put("sha", sha)
+        }.toString()
+        request(settings, "PUT", "${repoPath(settings)}/contents/$path", payload)
     }
 }

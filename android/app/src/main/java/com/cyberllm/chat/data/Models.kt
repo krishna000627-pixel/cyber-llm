@@ -1,20 +1,76 @@
 package com.cyberllm.chat.data
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
 enum class MessageRole {
     USER,
     ASSISTANT
 }
 
+enum class ModelMode(val id: String, val shortLabel: String, val displayName: String) {
+    DEEP("deep", "8B", "foundation-sec-8b-reasoning"),
+    FAST("fast", "3B", "qwen2.5:3b");
+
+    companion object {
+        fun fromId(id: String?): ModelMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: DEEP
+    }
+}
+
+@Serializable
 data class RepoSettings(
+    // GitHub Bridge
     val owner: String = "",
     val repo: String = "",
     val token: String = "",
-    val modelLabel: String = "foundation-sec-8b-reasoning"
+    // Prompts & Context
+    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    val useHistory: Boolean = true,
+    val maxHistoryTurns: Int = 6,
+    val useRag: Boolean = true,
+    val ragTopK: Int = 4,
+    // Model & Timer
+    val defaultMode: String = "deep",
+    val modelLabel: String = "foundation-sec-8b-reasoning",
+    val temperature: Float = 0.2f,
+    val numCtx: Int = 4096,
+    val pollIntervalSeconds: Int = 10,
+    val waitTimeoutSeconds: Int = 480,
+    // Display
+    val renderMarkdown: Boolean = true,
+    val autoExpandReasoning: Boolean = false,
+    val autoExpandSources: Boolean = false,
+    val showTimerBadge: Boolean = true,
+    val compactText: Boolean = false,
+    val quickPrompts: List<String> = DEFAULT_QUICK_PROMPTS
 ) {
     val isConfigured: Boolean
         get() = owner.isNotBlank() && repo.isNotBlank() && token.isNotBlank()
+
+    val modeEnum: ModelMode
+        get() = ModelMode.fromId(defaultMode)
+
+    companion object {
+        const val DEFAULT_SYSTEM_PROMPT =
+            "You are cyber-llm, a cybersecurity assistant.\n\n" +
+                "Guidelines:\n" +
+                "- Edit this prompt to customize role, tone, and response format.\n" +
+                "- When reference context (RAG) is provided, cite source filenames and section headings."
+
+        val DEFAULT_QUICK_PROMPTS = listOf(
+            "Explain OWASP A03 command injection and how to fix it in Python",
+            "Give me a quick incident response checklist for a leaked GitHub PAT",
+            "Compare safe env var vs inline interpolation in GitHub Actions"
+        )
+    }
 }
 
+@Serializable
 data class ChatThread(
     val number: Int,
     val title: String,
@@ -23,6 +79,7 @@ data class ChatThread(
     val htmlUrl: String
 )
 
+@Serializable
 data class ChatMessage(
     val id: Long,
     val role: MessageRole,
@@ -30,24 +87,52 @@ data class ChatMessage(
     val createdAt: String,
     val modelName: String? = null,
     val reasoningTrace: String? = null,
-    val ragSources: List<String> = emptyList()
+    val ragSources: List<String> = emptyList(),
+    val durationSeconds: Int? = null,
+    val historyMsgsUsed: Int? = null
 )
 
+@Serializable
+data class WorkflowStep(
+    val name: String,
+    val status: String,
+    val conclusion: String? = null,
+    val number: Int = 0
+)
+
+@Serializable
 data class WorkflowStatus(
+    val runId: Long = 0L,
     val status: String,
     val conclusion: String?,
     val htmlUrl: String,
-    val updatedAt: String
+    val updatedAt: String,
+    val createdAt: String = "",
+    val steps: List<WorkflowStep> = emptyList()
 ) {
-    val displayLabel: String
-        get() = when {
-            status == "queued" || status == "waiting" -> "Queued"
-            status == "in_progress" -> "Running"
-            status == "completed" && conclusion == "success" -> "Ready"
-            status == "completed" && conclusion != null -> conclusion.replaceFirstChar { it.uppercase() }
-            else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    val currentPhaseLabel: String
+        get() {
+            val activeStep = steps.firstOrNull { it.status == "in_progress" }
+            if (activeStep != null) return activeStep.name
+            return when {
+                status == "queued" || status == "waiting" -> "Queued"
+                status == "in_progress" -> "Running"
+                status == "completed" && conclusion == "success" -> "Ready"
+                status == "completed" && conclusion != null ->
+                    conclusion.replaceFirstChar { it.uppercase() }
+                else -> status.replace('_', ' ').replaceFirstChar { it.uppercase() }
+            }
         }
 }
+
+@Serializable
+data class ActiveWaitState(
+    val issueNumber: Int,
+    val startedAtMs: Long,
+    val expectedReplies: Int,
+    val modeId: String = "deep",
+    val lastRunId: Long = 0L
+)
 
 data class RepoInfo(
     val fullName: String,
@@ -55,8 +140,17 @@ data class RepoInfo(
     val defaultBranch: String
 )
 
+data class RepoFileContent(
+    val path: String,
+    val content: String,
+    val sha: String
+)
+
 object ReplyParser {
     private const val REPLY_MARKER = "<!-- cyber-llm-reply -->"
+    private val json = Json { ignoreUnknownKeys = true }
+    private val metaRegex = Regex("<!--\\s*cyber-llm-meta:\\s*(\\{.*?\\})\\s*-->", RegexOption.DOT_MATCHES_ALL)
+    private val optsRegex = Regex("<!--\\s*cyber-opts:\\s*(\\{.*?\\})\\s*-->\\s*", RegexOption.DOT_MATCHES_ALL)
     private val headerRegex = Regex("^###\\s+cyber-llm Response\\s*(?:\\(`([^`]+)`\\))?\\s*\\n*")
     private val reasoningRegex = Regex(
         "<details>\\s*<summary>\\s*Reasoning Trace\\s*</summary>([\\s\\S]*?)</details>",
@@ -66,26 +160,48 @@ object ReplyParser {
         "<details>\\s*<summary>\\s*RAG Sources Used\\s*</summary>([\\s\\S]*?)</details>",
         RegexOption.IGNORE_CASE
     )
-    private val slashPrefixRegex = Regex("^/cyber(?:-review)?\\s*", RegexOption.IGNORE_CASE)
+    private val slashPrefixRegex = Regex("^/cyber(?:-fast|-review)?\\s*", RegexOption.IGNORE_CASE)
 
     fun isAssistantReply(body: String): Boolean = body.trimStart().startsWith(REPLY_MARKER)
 
     fun parseMessage(id: Long, body: String, createdAt: String): ChatMessage {
         val trimmed = body.trim()
         if (!isAssistantReply(trimmed)) {
+            val cleaned = trimmed
+                .replaceFirst(slashPrefixRegex, "")
+                .replace(optsRegex, "")
+                .replaceFirst(slashPrefixRegex, "")
+                .trim()
             return ChatMessage(
                 id = id,
                 role = MessageRole.USER,
-                text = trimmed.replaceFirst(slashPrefixRegex, "").trim().ifEmpty { trimmed },
+                text = cleaned.ifEmpty { trimmed },
                 createdAt = createdAt
             )
         }
 
         var content = trimmed.removePrefix(REPLY_MARKER).trimStart()
         var modelName: String? = null
+        var durationSeconds: Int? = null
+        var historyMsgsUsed: Int? = null
+
+        val metaMatch = metaRegex.find(content)
+        if (metaMatch != null) {
+            runCatching {
+                val obj: JsonObject = json.parseToJsonElement(metaMatch.groupValues[1]).jsonObject
+                durationSeconds = obj["duration_s"]?.jsonPrimitive?.intOrNull
+                historyMsgsUsed = obj["history_msgs"]?.jsonPrimitive?.intOrNull
+                val m = obj["model"]?.jsonPrimitive?.content
+                if (!m.isNullOrBlank()) modelName = m
+            }
+            content = content.removeRange(metaMatch.range).trimStart()
+        }
+
         val headerMatch = headerRegex.find(content)
         if (headerMatch != null) {
-            modelName = headerMatch.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+            if (modelName.isNullOrBlank()) {
+                modelName = headerMatch.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+            }
             content = content.removeRange(headerMatch.range).trimStart()
         }
 
@@ -99,8 +215,7 @@ object ReplyParser {
         val sources = mutableListOf<String>()
         val detailsMatch = detailsRegex.find(content)
         if (detailsMatch != null) {
-            val rawSources = detailsMatch.groupValues[1]
-            rawSources.lineSequence()
+            detailsMatch.groupValues[1].lineSequence()
                 .map { it.trim() }
                 .filter { it.startsWith("-") || it.startsWith("*") }
                 .map { it.removePrefix("-").removePrefix("*").trim() }
@@ -116,7 +231,9 @@ object ReplyParser {
             createdAt = createdAt,
             modelName = modelName,
             reasoningTrace = reasoningTrace,
-            ragSources = sources
+            ragSources = sources,
+            durationSeconds = durationSeconds,
+            historyMsgsUsed = historyMsgsUsed
         )
     }
 
@@ -125,8 +242,52 @@ object ReplyParser {
         return if (cleaned.length <= 60) cleaned else cleaned.take(57).trimEnd() + "..."
     }
 
-    fun formatUserCommand(prompt: String): String {
-        val trimmed = prompt.trim()
-        return if (slashPrefixRegex.containsMatchIn(trimmed)) trimmed else "/cyber $trimmed"
+    fun formatUserCommand(prompt: String, settings: RepoSettings, mode: ModelMode): String {
+        val clean = prompt.trim().replaceFirst(slashPrefixRegex, "").trim()
+        val prefix = if (mode == ModelMode.FAST) "/cyber-fast" else "/cyber"
+        val customSys = settings.systemPrompt.trim()
+        val sendCustomSys = customSys.isNotEmpty() && customSys != RepoSettings.DEFAULT_SYSTEM_PROMPT.trim()
+        val optsMap = buildList {
+            add("\"mode\":\"${mode.id}\"")
+            add("\"use_rag\":${settings.useRag}")
+            add("\"top_k\":${settings.ragTopK.coerceIn(1, 10)}")
+            add("\"history_turns\":${if (settings.useHistory) settings.maxHistoryTurns.coerceIn(0, 12) else 0}")
+            add("\"temperature\":${"%.2f".format(java.util.Locale.US, settings.temperature)}")
+            add("\"num_ctx\":${settings.numCtx}")
+            if (sendCustomSys && customSys.length <= 1500) {
+                add("\"system_prompt\":${jsonEncodeString(customSys)}")
+            }
+        }.joinToString(",")
+        return "$prefix <!-- cyber-opts: {$optsMap} -->\n$clean"
+    }
+
+    private fun jsonEncodeString(value: String): String =
+        buildString(value.length + 4) {
+            append('"')
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+
+    fun formatDuration(seconds: Int): String {
+        val safe = seconds.coerceAtLeast(0)
+        val m = safe / 60
+        val s = safe % 60
+        return if (m > 0) "${m}m ${s.toString().padStart(2, '0')}s" else "${s}s"
+    }
+
+    fun formatStopwatch(seconds: Int): String {
+        val safe = seconds.coerceAtLeast(0)
+        val m = safe / 60
+        val s = safe % 60
+        return "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
     }
 }

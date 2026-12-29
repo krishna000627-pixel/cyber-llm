@@ -8,13 +8,15 @@ project:
 
 ollama:
   host: http://127.0.0.1:11434
-  # Default cybersecurity reasoning model (Cisco Foundation AI, 4.58 GiB Q4_K_M — fits comfortably in 16 GB RAM).
-  # Swap to qwen2.5:3b or qwen2.5:1.5b for faster replies / 7 GB private runners.
+  # Deep mode: Cisco Foundation AI cybersecurity reasoning model (4.50 GiB Q4_K_M — fits comfortably in 16 GB RAM).
   base_model: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M
+  # Fast mode (/cyber-fast): lighter model for quicker replies (~2-3x faster on CPU).
+  fast_model: qwen2.5:3b
   embed_model: nomic-embed-text
   temperature: 0.2
   num_ctx: 4096
-  timeout_seconds: 300
+  max_history_turns: 6
+  timeout_seconds: 480
 
 rag:
   knowledge_dir: knowledge

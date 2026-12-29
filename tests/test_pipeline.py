@@ -9,7 +9,14 @@ from pathlib import Path
 
 from scripts.config_loader import load_config
 from scripts.export_modelfile import render_modelfile
-from scripts.query_ollama import build_user_prompt, split_reasoning_trace
+from scripts.query_ollama import (
+    build_user_prompt,
+    clean_message_for_history,
+    extract_prompt_options,
+    format_reply_markdown,
+    load_history_messages,
+    split_reasoning_trace,
+)
 from scripts.rag_index import build_index, chunk_markdown
 from scripts.rag_query import format_context, search_index
 from scripts.validate_dataset import validate_jsonl_file
@@ -34,6 +41,43 @@ class TestPipeline(unittest.TestCase):
         thought2, final2 = split_reasoning_trace("Plain answer without tags.")
         self.assertEqual(thought2, "")
         self.assertEqual(final2, "Plain answer without tags.")
+
+    def test_extract_prompt_options_and_history_clean(self) -> None:
+        raw = '/cyber-fast <!-- cyber-opts: {"use_rag": false, "history_turns": 4, "mode": "fast", "temperature": 0.4} -->\nHi there'
+        cleaned, opts = extract_prompt_options(raw)
+        self.assertEqual(cleaned, "Hi there")
+        self.assertEqual(opts["mode"], "fast")
+        self.assertEqual(opts["temperature"], 0.4)
+        self.assertEqual(opts["history_turns"], 4)
+        self.assertFalse(opts["use_rag"])
+
+        role, msg = clean_message_for_history(
+            '<!-- cyber-llm-reply -->\n<!-- cyber-llm-meta: {"duration_s": 55} -->\n'
+            '### cyber-llm Response (`8B`)\n\nFinal answer.\n\n'
+            '<details><summary>Reasoning Trace</summary>\nsecret thought\n</details>'
+        )
+        self.assertEqual(role, "assistant")
+        self.assertEqual(msg, "Final answer.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hf = Path(tmp) / "history.json"
+            hf.write_text(
+                json.dumps([
+                    {"role": "user", "content": "q1"},
+                    {"role": "assistant", "content": "a1"},
+                    {"role": "user", "content": "q2"},
+                    {"role": "assistant", "content": "a2"},
+                ]),
+                encoding="utf-8",
+            )
+            hist = load_history_messages(hf, max_turns=1)
+            self.assertEqual(len(hist), 2)
+            self.assertEqual(hist[0]["content"], "q2")
+
+        md = format_reply_markdown("8B", "<think>hmm</think>\nDone.", 42, ["- `a.md`"], 2)
+        self.assertIn('"duration_s": 42', md)
+        self.assertIn("Reasoning Trace", md)
+        self.assertIn("RAG Sources Used", md)
 
     def test_sample_dataset_valid(self) -> None:
         res = validate_jsonl_file(Path("datasets/sample_cyber_sft.jsonl"))

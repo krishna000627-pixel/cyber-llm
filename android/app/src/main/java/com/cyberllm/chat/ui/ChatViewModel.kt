@@ -3,11 +3,13 @@ package com.cyberllm.chat.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.cyberllm.chat.data.ActiveWaitState
 import com.cyberllm.chat.data.AppPreferences
 import com.cyberllm.chat.data.ChatMessage
 import com.cyberllm.chat.data.ChatThread
 import com.cyberllm.chat.data.GitHubApiClient
 import com.cyberllm.chat.data.MessageRole
+import com.cyberllm.chat.data.ModelMode
 import com.cyberllm.chat.data.RepoInfo
 import com.cyberllm.chat.data.RepoSettings
 import com.cyberllm.chat.data.WorkflowStatus
@@ -19,8 +21,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class SettingsPage {
+    HOME,
+    GITHUB,
+    PROMPTS,
+    MODEL,
+    DISPLAY,
+    ABOUT
+}
+
 data class ChatUiState(
     val settings: RepoSettings = RepoSettings(),
+    val activeMode: ModelMode = ModelMode.DEEP,
     val threads: List<ChatThread> = emptyList(),
     val activeThread: ChatThread? = null,
     val messages: List<ChatMessage> = emptyList(),
@@ -28,53 +40,132 @@ data class ChatUiState(
     val isLoadingMessages: Boolean = false,
     val isSending: Boolean = false,
     val isAwaitingReply: Boolean = false,
+    val waitStartedAtMs: Long = 0L,
     val pollElapsedSeconds: Int = 0,
     val workflowStatus: WorkflowStatus? = null,
+    val isCancellingRun: Boolean = false,
+    val showPhaseSheet: Boolean = false,
+    val showSettings: Boolean = false,
+    val settingsPage: SettingsPage = SettingsPage.HOME,
     val isTestingConnection: Boolean = false,
     val connectionMessage: String? = null,
     val connectionOk: Boolean? = null,
-    val error: String? = null,
-    val showSettings: Boolean = false
+    val isSyncingPrompt: Boolean = false,
+    val promptSyncMessage: String? = null,
+    val isDispatchingWorkflow: Boolean = false,
+    val dispatchMessage: String? = null,
+    val statusNotice: String? = null,
+    val error: String? = null
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = AppPreferences(application)
     private val api = GitHubApiClient()
 
-    private val _uiState = MutableStateFlow(ChatUiState(settings = prefs.loadSettings()))
+    private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     private var pollJob: Job? = null
+    private var timerJob: Job? = null
+    private var cachedPromptSha: String? = null
 
     init {
-        val saved = _uiState.value.settings
+        val saved = prefs.loadSettings()
+        val cachedThreads = prefs.loadCachedThreads()
+        val lastIssue = prefs.loadLastIssueNumber()
+        val lastThread = cachedThreads.firstOrNull { it.number == lastIssue }
+        val cachedMsgs = if (lastThread != null) prefs.loadCachedMessages(lastThread.number) else emptyList()
+        val savedWait = prefs.loadActiveWait()
+
+        _uiState.value = ChatUiState(
+            settings = saved,
+            activeMode = saved.modeEnum,
+            threads = cachedThreads,
+            activeThread = lastThread,
+            messages = cachedMsgs
+        )
+
         if (saved.isConfigured) {
-            refreshThreads(openLastIssue = true)
+            if (savedWait != null) {
+                val matching = cachedThreads.firstOrNull { it.number == savedWait.issueNumber }
+                if (matching != null && _uiState.value.activeThread == null) {
+                    _uiState.update {
+                        it.copy(
+                            activeThread = matching,
+                            messages = prefs.loadCachedMessages(matching.number)
+                        )
+                    }
+                }
+                resumeWaiting(savedWait)
+            }
+            refreshThreads(openLastIssue = lastThread == null && savedWait == null, silent = cachedThreads.isNotEmpty())
         }
     }
 
-    fun openSettings() {
+    fun openSettings(page: SettingsPage = SettingsPage.HOME) {
         _uiState.update {
-            it.copy(showSettings = true, connectionMessage = null, connectionOk = null)
+            it.copy(
+                showSettings = true,
+                settingsPage = page,
+                connectionMessage = null,
+                connectionOk = null,
+                promptSyncMessage = null,
+                dispatchMessage = null
+            )
         }
+    }
+
+    fun navigateSettings(page: SettingsPage) {
+        _uiState.update { it.copy(settingsPage = page) }
     }
 
     fun closeSettings() {
-        _uiState.update { it.copy(showSettings = false) }
+        _uiState.update { it.copy(showSettings = false, settingsPage = SettingsPage.HOME) }
+    }
+
+    fun openPhaseSheet() {
+        _uiState.update { it.copy(showPhaseSheet = true) }
+        val settings = _uiState.value.settings
+        if (settings.isConfigured) {
+            viewModelScope.launch {
+                val status = api.getLatestWorkflowRun(settings, includeSteps = true)
+                if (status != null) {
+                    _uiState.update { it.copy(workflowStatus = status) }
+                }
+            }
+        }
+    }
+
+    fun closePhaseSheet() {
+        _uiState.update { it.copy(showPhaseSheet = false) }
     }
 
     fun clearError() {
         _uiState.update { it.copy(error = null) }
     }
 
+    fun clearNotice() {
+        _uiState.update { it.copy(statusNotice = null) }
+    }
+
+    fun setActiveMode(mode: ModelMode) {
+        _uiState.update { it.copy(activeMode = mode) }
+    }
+
+    fun updateSettings(newSettings: RepoSettings, notice: String? = null) {
+        prefs.saveSettings(newSettings)
+        _uiState.update {
+            it.copy(
+                settings = prefs.loadSettings(),
+                activeMode = newSettings.modeEnum,
+                statusNotice = notice ?: it.statusNotice
+            )
+        }
+    }
+
     fun saveAndTestSettings(newSettings: RepoSettings) {
-        val clean = RepoSettings(
-            owner = newSettings.owner.trim(),
-            repo = newSettings.repo.trim(),
-            token = newSettings.token.trim(),
-            modelLabel = newSettings.modelLabel.trim().ifBlank { "qwen2.5:3b" }
-        )
-        prefs.saveSettings(clean)
+        prefs.saveSettings(newSettings)
+        val clean = prefs.loadSettings()
         _uiState.update {
             it.copy(
                 settings = clean,
@@ -84,19 +175,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 error = null
             )
         }
-
         viewModelScope.launch {
             runCatching<RepoInfo> { api.testConnection(clean) }
                 .onSuccess { info ->
-                    val visibility = if (info.isPrivate) "private" else "public"
+                    val vis = if (info.isPrivate) "private" else "public"
                     _uiState.update {
                         it.copy(
                             isTestingConnection = false,
                             connectionOk = true,
-                            connectionMessage = "Connected to ${info.fullName} ($visibility, ${info.defaultBranch})"
+                            connectionMessage = "Connected to ${info.fullName} ($vis, ${info.defaultBranch})"
                         )
                     }
-                    refreshThreads(openLastIssue = true)
+                    refreshThreads(openLastIssue = true, silent = true)
                 }
                 .onFailure { exc ->
                     _uiState.update {
@@ -110,36 +200,129 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun pullSystemPromptFromRepo() {
+        val settings = _uiState.value.settings
+        if (!settings.isConfigured) return
+        _uiState.update { it.copy(isSyncingPrompt = true, promptSyncMessage = null) }
+        viewModelScope.launch {
+            runCatching { api.getRepoFile(settings, "prompts/system_cyber.txt") }
+                .onSuccess { file ->
+                    cachedPromptSha = file.sha
+                    val updated = settings.copy(systemPrompt = file.content.trim())
+                    prefs.saveSettings(updated)
+                    _uiState.update {
+                        it.copy(
+                            settings = updated,
+                            isSyncingPrompt = false,
+                            promptSyncMessage = "Pulled from prompts/system_cyber.txt"
+                        )
+                    }
+                }
+                .onFailure { exc ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingPrompt = false,
+                            promptSyncMessage = "Pull failed: ${exc.message}"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun pushSystemPromptToRepo(promptText: String) {
+        val settings = _uiState.value.settings
+        if (!settings.isConfigured) return
+        _uiState.update { it.copy(isSyncingPrompt = true, promptSyncMessage = null) }
+        viewModelScope.launch {
+            runCatching {
+                val sha = cachedPromptSha ?: api.getRepoFile(settings, "prompts/system_cyber.txt").sha
+                api.putRepoFile(
+                    settings = settings,
+                    path = "prompts/system_cyber.txt",
+                    content = promptText.trim() + "\n",
+                    sha = sha,
+                    commitMessage = "Update system prompt from Cyber LLM app"
+                )
+                val refreshed = api.getRepoFile(settings, "prompts/system_cyber.txt")
+                cachedPromptSha = refreshed.sha
+            }.onSuccess {
+                val updated = settings.copy(systemPrompt = promptText.trim())
+                prefs.saveSettings(updated)
+                _uiState.update {
+                    it.copy(
+                        settings = updated,
+                        isSyncingPrompt = false,
+                        promptSyncMessage = "Saved to repo prompts/system_cyber.txt"
+                    )
+                }
+            }.onFailure { exc ->
+                _uiState.update {
+                    it.copy(
+                        isSyncingPrompt = false,
+                        promptSyncMessage = "Push failed (needs Contents: Read & write): ${exc.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun triggerWorkflow(workflowFile: String, label: String, inputs: Map<String, String> = emptyMap()) {
+        val settings = _uiState.value.settings
+        if (!settings.isConfigured) return
+        _uiState.update { it.copy(isDispatchingWorkflow = true, dispatchMessage = null) }
+        viewModelScope.launch {
+            runCatching { api.dispatchWorkflow(settings, workflowFile, inputs = inputs) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isDispatchingWorkflow = false,
+                            dispatchMessage = "Triggered $label on GitHub Actions"
+                        )
+                    }
+                }
+                .onFailure { exc ->
+                    _uiState.update {
+                        it.copy(
+                            isDispatchingWorkflow = false,
+                            dispatchMessage = "Failed (needs Actions: Read & write): ${exc.message}"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearLocalCache() {
+        prefs.clearChatCache()
+        _uiState.update { it.copy(statusNotice = "Local chat cache cleared") }
+    }
+
     fun startNewChat() {
-        stopPolling()
         prefs.saveLastIssueNumber(null)
         _uiState.update {
             it.copy(
                 activeThread = null,
                 messages = emptyList(),
-                workflowStatus = null,
                 error = null
             )
         }
     }
 
-    fun refreshThreads(openLastIssue: Boolean = false) {
+    fun refreshThreads(openLastIssue: Boolean = false, silent: Boolean = false) {
         val settings = _uiState.value.settings
         if (!settings.isConfigured) {
-            _uiState.update { it.copy(showSettings = true) }
+            _uiState.update { it.copy(showSettings = true, settingsPage = SettingsPage.GITHUB) }
             return
         }
-        _uiState.update { it.copy(isLoadingThreads = true, error = null) }
+        if (!silent) _uiState.update { it.copy(isLoadingThreads = true, error = null) }
         viewModelScope.launch {
             runCatching { api.listThreads(settings) }
                 .onSuccess { threads ->
+                    prefs.saveCachedThreads(threads)
                     _uiState.update { it.copy(threads = threads, isLoadingThreads = false) }
                     if (openLastIssue && _uiState.value.activeThread == null) {
                         val lastNum = prefs.loadLastIssueNumber()
                         val match = threads.firstOrNull { it.number == lastNum }
-                        if (match != null) {
-                            selectThread(match)
-                        }
+                        if (match != null) selectThread(match)
                     }
                 }
                 .onFailure { exc ->
@@ -154,16 +337,45 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectThread(thread: ChatThread) {
-        stopPolling()
         prefs.saveLastIssueNumber(thread.number)
+        val cached = prefs.loadCachedMessages(thread.number)
         _uiState.update {
             it.copy(
                 activeThread = thread,
-                isLoadingMessages = true,
+                messages = cached,
+                isLoadingMessages = cached.isEmpty(),
                 error = null
             )
         }
-        loadMessages(thread.number, showLoader = true)
+        loadMessages(thread.number, showLoader = cached.isEmpty())
+    }
+
+    fun closeThread(thread: ChatThread) {
+        val settings = _uiState.value.settings
+        if (!settings.isConfigured) return
+        viewModelScope.launch {
+            runCatching { api.closeThread(settings, thread.number) }
+                .onSuccess {
+                    val remaining = _uiState.value.threads.filterNot { it.number == thread.number }
+                    prefs.saveCachedThreads(remaining)
+                    val wasActive = _uiState.value.activeThread?.number == thread.number
+                    if (wasActive) {
+                        stopPolling()
+                        prefs.saveLastIssueNumber(null)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            threads = remaining,
+                            activeThread = if (wasActive) null else it.activeThread,
+                            messages = if (wasActive) emptyList() else it.messages,
+                            statusNotice = "Closed chat #${thread.number}"
+                        )
+                    }
+                }
+                .onFailure { exc ->
+                    _uiState.update { it.copy(error = exc.message ?: "Could not close chat.") }
+                }
+        }
     }
 
     fun refreshCurrentThread() {
@@ -172,7 +384,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             refreshThreads()
             return
         }
-        loadMessages(active.number, showLoader = true)
+        loadMessages(active.number, showLoader = false)
     }
 
     private fun loadMessages(issueNumber: Int, showLoader: Boolean) {
@@ -184,19 +396,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { api.getThreadMessages(settings, issueNumber) }
                 .onSuccess { msgs ->
-                    val status = api.getLatestWorkflowRun(settings)
-                    val stillWaiting = msgs.lastOrNull()?.role == MessageRole.USER &&
-                        status != null &&
-                        (status.status == "queued" || status.status == "in_progress")
+                    prefs.saveCachedMessages(issueNumber, msgs)
+                    val status = api.getLatestWorkflowRun(settings, includeSteps = true)
                     _uiState.update {
                         it.copy(
                             messages = msgs,
-                            workflowStatus = status,
+                            workflowStatus = status ?: it.workflowStatus,
                             isLoadingMessages = false
                         )
-                    }
-                    if (stillWaiting && pollJob?.isActive != true) {
-                        startPolling(issueNumber, msgs.count { it.role == MessageRole.ASSISTANT })
                     }
                 }
                 .onFailure { exc ->
@@ -215,32 +422,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (prompt.isEmpty()) return
         val settings = _uiState.value.settings
         if (!settings.isConfigured) {
-            _uiState.update { it.copy(showSettings = true) }
+            _uiState.update { it.copy(showSettings = true, settingsPage = SettingsPage.GITHUB) }
             return
         }
 
         val currentThread = _uiState.value.activeThread
+        val mode = _uiState.value.activeMode
         val knownReplies = _uiState.value.messages.count { it.role == MessageRole.ASSISTANT }
         _uiState.update { it.copy(isSending = true, error = null) }
 
         viewModelScope.launch {
             runCatching {
                 if (currentThread == null) {
-                    val created = api.createThread(settings, prompt)
+                    val created = api.createThread(settings, prompt, mode)
                     val msgs = api.getThreadMessages(settings, created.number)
                     Pair(created, msgs)
                 } else {
-                    val sent = api.sendMessage(settings, currentThread.number, prompt)
+                    val sent = api.sendMessage(settings, currentThread.number, prompt, mode)
                     Pair(currentThread, _uiState.value.messages + sent)
                 }
             }.onSuccess { (thread, msgs) ->
                 prefs.saveLastIssueNumber(thread.number)
+                prefs.saveCachedMessages(thread.number, msgs)
+                val updatedThreads = if (_uiState.value.threads.any { it.number == thread.number }) {
+                    _uiState.value.threads
+                } else {
+                    listOf(thread) + _uiState.value.threads
+                }
+                prefs.saveCachedThreads(updatedThreads)
                 _uiState.update {
-                    val updatedThreads = if (it.threads.any { t -> t.number == thread.number }) {
-                        it.threads
-                    } else {
-                        listOf(thread) + it.threads
-                    }
                     it.copy(
                         activeThread = thread,
                         threads = updatedThreads,
@@ -248,7 +458,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         isSending = false
                     )
                 }
-                startPolling(thread.number, expectedPreviousReplies = if (currentThread == null) 0 else knownReplies)
+                val waitState = ActiveWaitState(
+                    issueNumber = thread.number,
+                    startedAtMs = System.currentTimeMillis(),
+                    expectedReplies = if (currentThread == null) 0 else knownReplies,
+                    modeId = mode.id
+                )
+                prefs.saveActiveWait(waitState)
+                resumeWaiting(waitState)
             }.onFailure { exc ->
                 _uiState.update {
                     it.copy(
@@ -260,69 +477,144 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelActiveRun() {
+        val settings = _uiState.value.settings
+        val runId = _uiState.value.workflowStatus?.runId ?: 0L
+        if (runId <= 0L) {
+            stopPolling()
+            return
+        }
+        _uiState.update { it.copy(isCancellingRun = true) }
+        viewModelScope.launch {
+            runCatching { api.cancelWorkflowRun(settings, runId) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isCancellingRun = false,
+                            showPhaseSheet = false,
+                            statusNotice = "Cancelled GitHub Actions run"
+                        )
+                    }
+                    stopPolling()
+                }
+                .onFailure { exc ->
+                    _uiState.update {
+                        it.copy(
+                            isCancellingRun = false,
+                            error = "Cancel failed (needs Actions: Read & write): ${exc.message}"
+                        )
+                    }
+                }
+        }
+    }
+
     fun stopPolling() {
         pollJob?.cancel()
         pollJob = null
-        _uiState.update { it.copy(isAwaitingReply = false, pollElapsedSeconds = 0) }
+        timerJob?.cancel()
+        timerJob = null
+        prefs.saveActiveWait(null)
+        _uiState.update {
+            it.copy(
+                isAwaitingReply = false,
+                waitStartedAtMs = 0L,
+                pollElapsedSeconds = 0
+            )
+        }
     }
 
-    private fun startPolling(issueNumber: Int, expectedPreviousReplies: Int) {
+    private fun resumeWaiting(waitState: ActiveWaitState) {
         pollJob?.cancel()
-        _uiState.update { it.copy(isAwaitingReply = true, pollElapsedSeconds = 0) }
-        val settings = _uiState.value.settings
-        val startMs = System.currentTimeMillis()
-        val maxWaitMs = 8 * 60 * 1000L
+        timerJob?.cancel()
+
+        val initialElapsed = ((System.currentTimeMillis() - waitState.startedAtMs) / 1000L).toInt()
+            .coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                isAwaitingReply = true,
+                waitStartedAtMs = waitState.startedAtMs,
+                pollElapsedSeconds = initialElapsed
+            )
+        }
+
+        // Smooth 1-second local stopwatch synced to persisted startedAtMs
+        timerJob = viewModelScope.launch {
+            while (true) {
+                val elapsed = ((System.currentTimeMillis() - waitState.startedAtMs) / 1000L).toInt()
+                    .coerceAtLeast(0)
+                _uiState.update { it.copy(pollElapsedSeconds = elapsed) }
+                delay(1_000L)
+            }
+        }
 
         pollJob = viewModelScope.launch {
-            while (System.currentTimeMillis() - startMs < maxWaitMs) {
-                delay(6_000L)
-                val elapsed = ((System.currentTimeMillis() - startMs) / 1000L).toInt()
-                _uiState.update { it.copy(pollElapsedSeconds = elapsed) }
+            val settings = _uiState.value.settings
+            val maxWaitMs = settings.waitTimeoutSeconds.coerceIn(120, 900) * 1000L
+            val pollDelayMs = settings.pollIntervalSeconds.coerceIn(6, 30) * 1000L
 
-                val status = api.getLatestWorkflowRun(settings)
-                val msgs = runCatching { api.getThreadMessages(settings, issueNumber) }.getOrNull()
-                if (msgs != null) {
-                    val replyCount = msgs.count { it.role == MessageRole.ASSISTANT }
-                    _uiState.update {
-                        it.copy(
-                            messages = msgs,
-                            workflowStatus = status ?: it.workflowStatus
-                        )
-                    }
-                    if (replyCount > expectedPreviousReplies) {
-                        _uiState.update {
-                            it.copy(isAwaitingReply = false, pollElapsedSeconds = 0)
-                        }
-                        return@launch
-                    }
-                } else if (status != null) {
+            while (System.currentTimeMillis() - waitState.startedAtMs < maxWaitMs) {
+                val status = api.getLatestWorkflowRun(settings, includeSteps = true)
+                if (status != null) {
                     _uiState.update { it.copy(workflowStatus = status) }
                 }
+                val msgs = runCatching {
+                    api.getThreadMessages(settings, waitState.issueNumber)
+                }.getOrNull()
 
+                if (msgs != null) {
+                    prefs.saveCachedMessages(waitState.issueNumber, msgs)
+                    val isViewing = _uiState.value.activeThread?.number == waitState.issueNumber
+                    if (isViewing) {
+                        _uiState.update { it.copy(messages = msgs) }
+                    }
+                    val replyCount = msgs.count { it.role == MessageRole.ASSISTANT }
+                    if (replyCount > waitState.expectedReplies) {
+                        stopPolling()
+                        return@launch
+                    }
+                }
+
+                val elapsed = ((System.currentTimeMillis() - waitState.startedAtMs) / 1000L).toInt()
                 if (status != null && status.status == "completed" &&
-                    status.conclusion != null && status.conclusion != "success" && elapsed > 20
+                    status.conclusion != null && status.conclusion != "success" && elapsed > 25
                 ) {
+                    stopPolling()
                     _uiState.update {
                         it.copy(
-                            isAwaitingReply = false,
-                            pollElapsedSeconds = 0,
-                            error = "Workflow finished with status: ${status.conclusion}. Check GitHub Actions logs."
+                            error = "Workflow ended: ${status.conclusion}. Tap status to inspect logs."
                         )
                     }
                     return@launch
                 }
+                delay(pollDelayMs)
             }
+
+            stopPolling()
             _uiState.update {
-                it.copy(
-                    isAwaitingReply = false,
-                    error = "Timed out waiting for GitHub Actions reply. Tap Refresh to check again."
-                )
+                it.copy(error = "Timed out waiting for reply. Tap Refresh to check again.")
             }
         }
     }
 
+    fun exportActiveThreadMarkdown(): String {
+        val thread = _uiState.value.activeThread
+        val msgs = _uiState.value.messages
+        val sb = StringBuilder()
+        sb.append("# ${thread?.title ?: "Cyber LLM Chat"}\n\n")
+        msgs.forEach { msg ->
+            val header = if (msg.role == MessageRole.USER) "## User" else "## ${msg.modelName ?: "cyber-llm"}"
+            sb.append(header).append('\n')
+            if (msg.durationSeconds != null) {
+                sb.append("*Took ${ReplyParser.formatDuration(msg.durationSeconds)}*\n")
+            }
+            sb.append('\n').append(msg.text).append("\n\n---\n\n")
+        }
+        return sb.toString()
+    }
+
     override fun onCleared() {
         pollJob?.cancel()
+        timerJob?.cancel()
         super.onCleared()
     }
 }
