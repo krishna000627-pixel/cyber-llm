@@ -38,6 +38,7 @@ jobs:
         env:
           RAG_BACKEND: ${{ inputs.backend || 'tfidf' }}
         run: |
+          mkdir -p build
           python3 -m scripts.rag_index --backend "$RAG_BACKEND" > build/rag_stats.json
           cat build/rag_stats.json
           {
