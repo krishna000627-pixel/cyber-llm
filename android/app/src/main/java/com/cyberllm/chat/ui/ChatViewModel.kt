@@ -51,6 +51,8 @@ data class ChatUiState(
     val showPhaseSheet: Boolean = false,
     val showSettings: Boolean = false,
     val settingsPage: SettingsPage = SettingsPage.HOME,
+    val settingsBackStack: List<SettingsPage> = emptyList(),
+    val threadHistory: List<Int> = emptyList(),
     val isTestingConnection: Boolean = false,
     val connectionMessage: String? = null,
     val connectionOk: Boolean? = null,
@@ -111,6 +113,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 showSettings = true,
                 settingsPage = page,
+                settingsBackStack = emptyList(),
                 connectionMessage = null,
                 connectionOk = null,
                 promptSyncMessage = null,
@@ -120,11 +123,80 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun navigateSettings(page: SettingsPage) {
-        _uiState.update { it.copy(settingsPage = page) }
+        _uiState.update { state ->
+            if (state.settingsPage == page) state
+            else state.copy(
+                settingsBackStack = state.settingsBackStack + state.settingsPage,
+                settingsPage = page
+            )
+        }
+    }
+
+    fun popSettingsBack() {
+        _uiState.update { state ->
+            val prev = state.settingsBackStack.lastOrNull()
+            if (prev != null) {
+                state.copy(
+                    settingsPage = prev,
+                    settingsBackStack = state.settingsBackStack.dropLast(1)
+                )
+            } else {
+                state.copy(
+                    showSettings = false,
+                    settingsPage = SettingsPage.HOME,
+                    settingsBackStack = emptyList()
+                )
+            }
+        }
     }
 
     fun closeSettings() {
-        _uiState.update { it.copy(showSettings = false, settingsPage = SettingsPage.HOME) }
+        _uiState.update {
+            it.copy(
+                showSettings = false,
+                settingsPage = SettingsPage.HOME,
+                settingsBackStack = emptyList()
+            )
+        }
+    }
+
+    fun goBackFromChat(): Boolean {
+        val state = _uiState.value
+        val currentNum = state.activeThread?.number
+        val prevHistory = state.threadHistory.toMutableList()
+        while (prevHistory.isNotEmpty()) {
+            val candidateNum = prevHistory.removeAt(prevHistory.lastIndex)
+            if (candidateNum == currentNum) continue
+            val thread = state.threads.firstOrNull { it.number == candidateNum }
+            if (thread != null) {
+                prefs.saveLastIssueNumber(thread.number)
+                val cached = prefs.loadCachedMessages(thread.number)
+                _uiState.update {
+                    it.copy(
+                        activeThread = thread,
+                        threadHistory = prevHistory,
+                        messages = cached,
+                        isLoadingMessages = cached.isEmpty(),
+                        error = null
+                    )
+                }
+                loadMessages(thread.number, showLoader = cached.isEmpty())
+                return true
+            }
+        }
+        if (state.activeThread != null) {
+            prefs.saveLastIssueNumber(null)
+            _uiState.update {
+                it.copy(
+                    activeThread = null,
+                    threadHistory = emptyList(),
+                    messages = emptyList(),
+                    error = null
+                )
+            }
+            return true
+        }
+        return false
     }
 
     fun openPhaseSheet() {
@@ -324,9 +396,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startNewChat() {
         prefs.saveLastIssueNumber(null)
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val currentNum = state.activeThread?.number
+            val updatedHistory = if (currentNum != null) {
+                (state.threadHistory.filterNot { it == currentNum } + currentNum).takeLast(12)
+            } else state.threadHistory
+            state.copy(
                 activeThread = null,
+                threadHistory = updatedHistory,
                 messages = emptyList(),
                 error = null
             )
@@ -383,9 +460,14 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun selectThread(thread: ChatThread) {
         prefs.saveLastIssueNumber(thread.number)
         val cached = prefs.loadCachedMessages(thread.number)
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            val currentNum = state.activeThread?.number
+            val updatedHistory = if (currentNum != null && currentNum != thread.number) {
+                (state.threadHistory.filterNot { it == currentNum } + currentNum).takeLast(12)
+            } else state.threadHistory
+            state.copy(
                 activeThread = thread,
+                threadHistory = updatedHistory,
                 messages = cached,
                 isLoadingMessages = cached.isEmpty(),
                 error = null

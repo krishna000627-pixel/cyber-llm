@@ -108,10 +108,7 @@ fun SettingsScreen(
 ) {
     val p = CyberTheme.palette
     val page = state.settingsPage
-    val goBack: () -> Unit = {
-        if (page == SettingsPage.HOME) viewModel.closeSettings()
-        else viewModel.navigateSettings(SettingsPage.HOME)
-    }
+    val goBack: () -> Unit = { viewModel.popSettingsBack() }
 
     BackHandler(onBack = goBack)
 
@@ -274,7 +271,7 @@ private fun SettingsHomeContent(state: ChatUiState, viewModel: ChatViewModel) {
             iconTint = p.textSecondary,
             iconBg = p.surfaceElevated,
             title = "About",
-            subtitle = "Cyber LLM v0.5.0 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
+            subtitle = "Cyber LLM v0.5.1 • Last run: ${state.workflowStatus?.currentPhaseLabel ?: "Unknown"}",
             onClick = { viewModel.navigateSettings(SettingsPage.ABOUT) }
         )
     }
@@ -1089,7 +1086,7 @@ private fun AboutSettingsContent(state: ChatUiState) {
             Text("Cyber LLM", style = MaterialTheme.typography.titleLarge)
             Surface(shape = CircleShape, color = p.accentSoft) {
                 Text(
-                    "v0.5.0 • build 5",
+                    "v0.5.1 • build 6",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.accent,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

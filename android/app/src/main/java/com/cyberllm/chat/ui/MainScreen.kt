@@ -3,6 +3,7 @@ package com.cyberllm.chat.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -157,6 +158,17 @@ fun MainScreen(viewModel: ChatViewModel) {
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             total > 3 && lastVisible < total - 2
         }
+    }
+
+    // Proper in-app Back stack: Phase sheet -> Drawer -> Previous thread / Home chat
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+    BackHandler(enabled = !drawerState.isOpen && state.showPhaseSheet) {
+        viewModel.closePhaseSheet()
+    }
+    BackHandler(enabled = !drawerState.isOpen && !state.showPhaseSheet && (state.activeThread != null || state.threadHistory.isNotEmpty())) {
+        viewModel.goBackFromChat()
     }
 
     ModalNavigationDrawer(
