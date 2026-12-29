@@ -8,12 +8,13 @@ project:
 
 ollama:
   host: http://127.0.0.1:11434
-  # Default model (qwen2.5:3b is best on 16 GB public GitHub runners; swap to qwen2.5:1.5b for 7 GB private runners).
-  base_model: qwen2.5:3b
+  # Default cybersecurity reasoning model (Cisco Foundation AI, 4.58 GiB Q4_K_M — fits comfortably in 16 GB RAM).
+  # Swap to qwen2.5:3b or qwen2.5:1.5b for faster replies / 7 GB private runners.
+  base_model: hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M
   embed_model: nomic-embed-text
   temperature: 0.2
   num_ctx: 4096
-  timeout_seconds: 180
+  timeout_seconds: 300
 
 rag:
   knowledge_dir: knowledge
@@ -27,7 +28,7 @@ rag:
 
 training:
   # CPU-friendly default for GitHub-hosted runners.
-  # For a self-hosted NVIDIA GPU (8-16 GB VRAM), switch to Qwen/Qwen2.5-7B-Instruct and use_qlora: true.
+  # For a self-hosted NVIDIA GPU (8-16 GB VRAM), switch to fdtn-ai/Foundation-Sec-8B-Reasoning and use_qlora: true.
   base_model: Qwen/Qwen2.5-0.5B-Instruct
   dataset_path: datasets/sample_cyber_sft.jsonl
   output_dir: build/lora-adapter

@@ -8,9 +8,9 @@ on:
         required: true
         type: string
       model:
-        description: "Optional Ollama base model tag (default from configs/default.yaml)"
+        description: "Optional Ollama / hf.co model tag (default from configs/default.yaml)"
         required: false
-        default: "qwen2.5:3b"
+        default: "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"
         type: string
       use_rag:
         description: "Augment answer with local knowledge/ RAG snippets"
@@ -73,9 +73,9 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
         run: |
           python3 - <<'PY'
-          import os, pathlib
+          import os, pathlib, re
           from scripts.config_loader import load_config
-          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "qwen2.5:3b"))
+          cfg_model = str(load_config("configs/default.yaml").get("ollama", {}).get("base_model", "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M"))
           event = os.environ["EVENT_NAME"]
           if event == "workflow_dispatch":
               prompt = os.environ.get("INPUT_PROMPT", "").strip()
@@ -93,10 +93,12 @@ jobs:
               model = cfg_model
               issue_num = os.environ.get("ISSUE_NUMBER", "")
 
+          safe_key = re.sub(r"[^a-zA-Z0-9._-]+", "-", model).strip("-")
           pathlib.Path("build").mkdir(parents=True, exist_ok=True)
           pathlib.Path("build/user_prompt.txt").write_text(prompt, encoding="utf-8")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"base_model={model}\n")
+              fh.write(f"cache_key={safe_key}\n")
               fh.write(f"use_rag={str(use_rag).lower()}\n")
               fh.write(f"issue_number={issue_num}\n")
           PY
@@ -105,7 +107,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.ollama/models
-          key: ollama-${{ runner.os }}-${{ steps.meta.outputs.base_model }}
+          key: ollama-${{ runner.os }}-${{ steps.meta.outputs.cache_key }}
 
       - name: Ensure Ollama is installed and running
         env:

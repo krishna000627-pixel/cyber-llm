@@ -133,6 +133,7 @@ fun MessageBubble(message: ChatMessage) {
     val isUser = message.role == MessageRole.USER
     val context = LocalContext.current
     var showSources by remember { mutableStateOf(false) }
+    var showReasoning by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -212,6 +213,47 @@ fun MessageBubble(message: ChatMessage) {
                                     modifier = Modifier.horizontalScroll(rememberScrollState())
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (!message.reasoningTrace.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showReasoning = !showReasoning }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Reasoning Trace",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AccentAmber
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (showReasoning) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    AnimatedVisibility(visible = showReasoning) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BgObsidian,
+                            border = BorderStroke(1.dp, BorderSubtle),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp)
+                        ) {
+                            Text(
+                                text = message.reasoningTrace,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
                     }
                 }

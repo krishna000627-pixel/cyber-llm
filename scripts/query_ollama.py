@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -68,6 +69,16 @@ def build_user_prompt(question: str, context: str) -> str:
     )
 
 
+def split_reasoning_trace(content: str) -> tuple[str, str]:
+    """Separate <think>...</think> blocks from the final answer."""
+    match = re.search(r"<think>([\s\S]*?)</think>", content, flags=re.IGNORECASE)
+    if not match:
+        return "", content.strip()
+    thought = match.group(1).strip()
+    final = (content[: match.start()] + content[match.end() :]).strip()
+    return thought, (final or content.strip())
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Query Ollama with RAG context.")
     parser.add_argument("--config", default="configs/default.yaml")
@@ -127,12 +138,15 @@ def main(argv: list[str] | None = None) -> int:
         timeout=int(ollama_cfg.get("timeout_seconds", 180)),
     )
 
+    thought, final_answer = split_reasoning_trace(answer)
     parts = [
         "<!-- cyber-llm-reply -->",
         f"### cyber-llm Response (`{model}`)",
         "",
-        answer,
+        final_answer,
     ]
+    if thought:
+        parts.extend(["", "<details><summary>Reasoning Trace</summary>", "", thought, "", "</details>"])
     if citations:
         parts.extend(["", "<details><summary>RAG Sources Used</summary>", "", *citations, "", "</details>"])
     output_md = "\n".join(parts) + "\n"

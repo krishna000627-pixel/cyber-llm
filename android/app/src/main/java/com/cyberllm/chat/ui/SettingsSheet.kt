@@ -122,7 +122,7 @@ fun SettingsSheet(
                 value = modelLabel,
                 onValueChange = { modelLabel = it },
                 label = { Text("Model badge label") },
-                placeholder = { Text("qwen2.5:3b") },
+                placeholder = { Text("foundation-sec-8b-reasoning") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -9,7 +9,8 @@ class AppPreferences(context: Context) {
         owner = prefs.getString(KEY_OWNER, "").orEmpty(),
         repo = prefs.getString(KEY_REPO, "").orEmpty(),
         token = prefs.getString(KEY_TOKEN, "").orEmpty(),
-        modelLabel = prefs.getString(KEY_MODEL, "qwen2.5:3b").orEmpty().ifBlank { "qwen2.5:3b" }
+        modelLabel = prefs.getString(KEY_MODEL, "foundation-sec-8b-reasoning").orEmpty()
+            .ifBlank { "foundation-sec-8b-reasoning" }
     )
 
     fun saveSettings(settings: RepoSettings) {
@@ -17,7 +18,7 @@ class AppPreferences(context: Context) {
             .putString(KEY_OWNER, settings.owner.trim())
             .putString(KEY_REPO, settings.repo.trim())
             .putString(KEY_TOKEN, settings.token.trim())
-            .putString(KEY_MODEL, settings.modelLabel.trim().ifBlank { "qwen2.5:3b" })
+            .putString(KEY_MODEL, settings.modelLabel.trim().ifBlank { "foundation-sec-8b-reasoning" })
             .apply()
     }
 

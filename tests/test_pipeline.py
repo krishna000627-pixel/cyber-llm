@@ -9,7 +9,7 @@ from pathlib import Path
 
 from scripts.config_loader import load_config
 from scripts.export_modelfile import render_modelfile
-from scripts.query_ollama import build_user_prompt
+from scripts.query_ollama import build_user_prompt, split_reasoning_trace
 from scripts.rag_index import build_index, chunk_markdown
 from scripts.rag_query import format_context, search_index
 from scripts.validate_dataset import validate_jsonl_file
@@ -19,8 +19,21 @@ class TestPipeline(unittest.TestCase):
     def test_load_default_config(self) -> None:
         cfg = load_config("configs/default.yaml")
         self.assertEqual(cfg["project"]["ollama_model_name"], "cyber-llm")
-        self.assertEqual(cfg["ollama"]["base_model"], "qwen2.5:3b")
+        self.assertEqual(
+            cfg["ollama"]["base_model"],
+            "hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M",
+        )
         self.assertEqual(cfg["rag"]["backend"], "tfidf")
+
+    def test_split_reasoning_trace(self) -> None:
+        thought, final = split_reasoning_trace(
+            "<think>Check CWE-78 risk.</think>\nUse shell=False with an argument list."
+        )
+        self.assertEqual(thought, "Check CWE-78 risk.")
+        self.assertEqual(final, "Use shell=False with an argument list.")
+        thought2, final2 = split_reasoning_trace("Plain answer without tags.")
+        self.assertEqual(thought2, "")
+        self.assertEqual(final2, "Plain answer without tags.")
 
     def test_sample_dataset_valid(self) -> None:
         res = validate_jsonl_file(Path("datasets/sample_cyber_sft.jsonl"))

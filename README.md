@@ -24,7 +24,7 @@ GitHub's free `ubuntu-latest` VMs are **CPU-only and ephemeral**:
 - **Public repos:** 4 vCPU, 16 GB RAM (free minutes, but **always review security controls** so strangers cannot trigger jobs).
 
 Because of this:
-- Default **Ollama model** is `qwen2.5:3b` (best on 16 GB public GitHub runners; switch to `qwen2.5:1.5b` on 7 GB private runners).
+- Default **Ollama model** is Cisco's **`Foundation-Sec-8B-Reasoning`** (`hf.co/fdtn-ai/Foundation-Sec-8B-Reasoning-Q4_K_M-GGUF:Q4_K_M`, **4.58 GiB** Q4_K_M — purpose-built for cybersecurity reasoning, threat triage, CVE/MITRE mapping, and fits comfortably in 16 GB public GitHub runners). Swap to `qwen2.5:3b` or `qwen2.5:1.5b` for faster replies / 7 GB private runners.
 - Default **LoRA base model** is `Qwen/Qwen2.5-0.5B-Instruct` with small `max_steps` for CPU smoke-test training.
 - RAG defaults to zero-dependency **`tfidf`** (builds in `<1s`, matches CVE/CWE IDs and flags accurately). Switch to `ollama` (`nomic-embed-text`) anytime for dense semantic embeddings.
 - Outputs (RAG index, replies, LoRA adapters) are saved as **GitHub Actions Artifacts** because runner disk resets after each job.
